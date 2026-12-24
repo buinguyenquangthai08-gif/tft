@@ -26,7 +26,7 @@
 
 ## 5. AI Coach Engine
 - `TftCoachPrompt.kt` giữ nguyên văn 100% TFT Challenger Engine (Live Patch Grounding, Strict Unlock Whitelist, 6 cổng kiểm toán, Toán học trang bị Zero-Overlap).
-- `GeminiCoachClient.kt` thuần `HttpURLConnection` + `org.json`, mặc định `gemini-2.5-flash` + Google Search Grounding BẬT.
+- `GeminiCoachClient.kt` thuần `HttpURLConnection` + `org.json`: mặc định `gemini-helium` + Google Search Grounding BẬT, tải danh sách model động qua `GET /v1beta/models`, hỗ trợ `thinkingConfig` (`Low` / `Medium` / `High` kèm tự fallback bỏ `thinkingConfig` khi HTTP 400), lọc bỏ part `thought == true`, `maxOutputTokens = 4096`.
 
 ## 6. CI/CD bắt buộc
 - `.github/workflows/build-apk.yml` chạy trên `ubuntu-latest` + JDK 17: `./gradlew testDebugUnitTest`, `./gradlew assembleDebug`, upload artifact `app-debug.apk`.

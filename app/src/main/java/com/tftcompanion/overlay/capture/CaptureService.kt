@@ -322,9 +322,10 @@ class CaptureService : Service() {
         val apiKey = coachPrefs.apiKey
         val model = coachPrefs.modelName
         val grounding = coachPrefs.useGrounding
+        val thinkingLevel = coachPrefs.thinkingLevel
 
         isBusy = true
-        overlayController.setLoading(loadingMsg)
+        overlayController.setLoading("$loadingMsg (${thinkingLevel.apiLevel})")
         updateSnapshot { it.copy(isLoadingAi = true, statusMessage = loadingMsg) }
 
         serviceScope.launch {
@@ -334,6 +335,7 @@ class CaptureService : Service() {
                     apiKey = apiKey,
                     model = model,
                     useGrounding = grounding,
+                    thinkingLevel = thinkingLevel,
                     history = sessionMemory.snapshot(),
                     promptText = promptText,
                     jpegBytes = localJpeg
@@ -349,7 +351,8 @@ class CaptureService : Service() {
                 is CoachResult.Success -> {
                     // Chỉ lưu TEXT vào MatchSessionMemory (KHÔNG lưu ảnh!)
                     sessionMemory.appendPair(promptText, result.text)
-                    overlayController.showResult(result.text, result.model, result.usedGrounding, autoExpand = true)
+                    val thinkTag = if (result.fallbackNoThinking) "No-Think fallback" else result.thinkingLevel.apiLevel
+                    overlayController.showResult(result.text, "${result.model} • $thinkTag", result.usedGrounding, autoExpand = true)
                     updateSnapshot {
                         it.copy(isLoadingAi = false, hasUnreadResult = false, lastPssMb = pssMb, statusMessage = "Đã nhận phân tích (${result.model})")
                     }
