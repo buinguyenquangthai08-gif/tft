@@ -16,6 +16,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.ActivityCompat
@@ -27,6 +28,9 @@ import com.tftcompanion.overlay.R
 import com.tftcompanion.overlay.capture.CaptureService
 import com.tftcompanion.overlay.capture.CaptureSnapshot
 import com.tftcompanion.overlay.capture.CaptureStateHolder
+import com.tftcompanion.overlay.core.prefs.RoiStore
+import com.tftcompanion.overlay.data.CDragonRepository
+import com.tftcompanion.overlay.data.MetaRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,28 +40,41 @@ import kotlinx.coroutines.launch
 
 /**
  * Màn hình điều khiển tối giản (thuần View, không AppCompat/Compose).
- * Quản lý quyền Overlay, Thông báo (Android 13+), consent MediaProjection (1 lần mỗi phiên)
- * và hiển thị trạng thái dịch vụ + RAM PSS trực tiếp.
+ * - Quản lý quyền Overlay, Thông báo, MediaProjection (consent 1 lần).
+ * - Hiển thị trạng thái dữ liệu Patch/Meta (GĐ 2) + nút đồng bộ.
+ * - Công tắc Cài đặt Debug ROI (mặc định TẮT 100% khi chơi TFT Mobile).
  */
 class MainActivity : Activity() {
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var stateJob: Job? = null
 
+    private lateinit var roiStore: RoiStore
+    private lateinit var cDragonRepo: CDragonRepository
+    private lateinit var metaRepo: MetaRepository
+
     private lateinit var overlayStatusText: TextView
     private lateinit var serviceStatusText: TextView
     private lateinit var metricsText: TextView
+    private lateinit var dataStatusText: TextView
+    private lateinit var syncDataButton: TextView
     private lateinit var startStopButton: TextView
+    private lateinit var debugGuideSwitch: Switch
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        roiStore = RoiStore(this)
+        cDragonRepo = CDragonRepository(this)
+        metaRepo = MetaRepository(this)
         setContentView(buildContentView())
         observeCaptureState()
+        renderCachedDataSummary()
     }
 
     override fun onResume() {
         super.onResume()
         refreshPermissionStatus()
+        debugGuideSwitch.isChecked = roiStore.showDebugRoiGuides
     }
 
     override fun onDestroy() {
@@ -117,13 +134,13 @@ class MainActivity : Activity() {
         root.addView(textView("TFT Companion", 24f, "#F8FAFC", bold = true))
         root.addView(
             textView(
-                "Bản MVP v${BuildConfig.VERSION_NAME} • Chế độ thụ động an toàn 100%",
+                "v${BuildConfig.VERSION_NAME} • TFT Mobile (ẩn khung debug mặc định)",
                 12.5f,
                 "#94A3B8"
-            ).apply { setPadding(0, dp(4), 0, dp(18)) }
+            ).apply { setPadding(0, dp(4), 0, dp(16)) }
         )
 
-        // Status Card
+        // Overlay Status Card
         val statusCard = cardContainer()
         overlayStatusText = textView("Quyền Overlay: đang kiểm tra...", 13.5f, "#E2E8F0", bold = true)
         serviceStatusText = textView("Dịch vụ chụp: Đã dừng", 13.5f, "#CBD5E1").apply {
@@ -135,7 +152,7 @@ class MainActivity : Activity() {
         statusCard.addView(metricsText)
         root.addView(statusCard)
 
-        // Actions
+        // Primary actions
         startStopButton = actionButton("Bắt đầu bong bóng nổi", "#0284C7") {
             if (CaptureStateHolder.state.value.running) {
                 startService(
@@ -151,35 +168,66 @@ class MainActivity : Activity() {
             openOverlayPermissionSettings()
         })
 
-        root.addView(actionButton("Mở Calibration vùng quét (xoay ngang)", "#4F46E5") {
+        root.addView(actionButton("Căn chỉnh TFT Mobile (tuỳ chọn)", "#4F46E5") {
             startActivity(Intent(this, CalibrationActivity::class.java))
         })
 
-        root.addView(actionButton("Quét 1 chạm ngay", "#0F766E") {
-            if (!CaptureStateHolder.state.value.running) {
-                Toast.makeText(this, "Hãy bật dịch vụ trước", Toast.LENGTH_SHORT).show()
-            } else {
-                startService(
-                    Intent(this, CaptureService::class.java).apply { action = CaptureService.ACTION_SCAN_ONCE }
-                )
-            }
-        })
-
-        // Safety note
-        val noteCard = cardContainer().apply {
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-            layoutParams = lp
+        // Data Pipeline Card (Phase 2)
+        val dataCard = cardContainer()
+        dataCard.addView(textView("Dữ liệu Bản Vá & Meta (GĐ 2)", 13.5f, "#38BDF8", bold = true))
+        dataStatusText = textView("Chưa tải dữ liệu cục bộ", 12f, "#CBD5E1").apply {
+            setPadding(0, dp(6), 0, dp(10))
         }
-        noteCard.addView(textView("Cam kết an toàn & nhẹ RAM (< 80 MB)", 13f, "#4ADE80", bold = true))
+        syncDataButton = actionButton("Cập nhật dữ liệu Patch & Meta", "#0F766E") {
+            syncGameData()
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).bottomMargin = 0
+        }
+        dataCard.addView(dataStatusText)
+        dataCard.addView(syncDataButton)
+        root.addView(dataCard)
+
+        // Settings Card (Debug ROI toggle strictly OFF by default)
+        val settingsCard = cardContainer()
+        settingsCard.addView(textView("Cài đặt kiểm thử", 13.5f, "#FACC15", bold = true))
+        val switchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        val switchLabel = textView(
+            "Hiện khung nét đứt ROI debug trong game\n(Mặc định TẮT để không che màn hình)",
+            12f,
+            "#CBD5E1"
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        debugGuideSwitch = Switch(this).apply {
+            isChecked = roiStore.showDebugRoiGuides
+            setOnCheckedChangeListener { _, checked ->
+                roiStore.showDebugRoiGuides = checked
+                if (CaptureStateHolder.state.value.running) {
+                    startService(
+                        Intent(this@MainActivity, CaptureService::class.java).apply {
+                            action = CaptureService.ACTION_REFRESH_ROIS
+                        }
+                    )
+                }
+            }
+        }
+        switchRow.addView(switchLabel)
+        switchRow.addView(debugGuideSwitch)
+        settingsCard.addView(switchRow)
+        root.addView(settingsCard)
+
+        // Safety & Auto-Detect Note
+        val noteCard = cardContainer()
+        noteCard.addView(textView("Cơ chế an toàn & Auto-Detect (< 80 MB RAM)", 13f, "#4ADE80", bold = true))
         noteCard.addView(
             textView(
-                "• Chỉ chụp màn hình thụ động qua MediaProjection (1 chạm hoặc ~0.7 FPS có bỏ qua khung trùng).\n" +
-                    "• Không đọc bộ nhớ game, không auto-tap, không AccessibilityService.\n" +
-                    "• Lớp phủ điểm/khung dùng FLAG_NOT_TOUCHABLE để chạm xuyên 100% xuống game.\n" +
-                    "• Trên Android 14/15, mỗi lần bật lại dịch vụ hệ thống sẽ hỏi quyền chụp màn hình một lần.",
+                "• 100% thụ động: MediaProjection + cửa sổ nổi xuyên chạm FLAG_NOT_TOUCHABLE.\n" +
+                    "• Mặc định ẩn sạch khung ROI; GĐ 3 sẽ tự động bắt Lõi & Shop qua OCR boundingBox.\n" +
+                    "• Quét tướng trên sân bằng icon 2D + số sao ở bảng Sát Thương bên phải (không dùng model 3D).",
                 12f,
                 "#CBD5E1"
             ).apply { setPadding(0, dp(6), 0, 0) }
@@ -188,6 +236,49 @@ class MainActivity : Activity() {
 
         scroll.addView(root)
         return scroll
+    }
+
+    private fun renderCachedDataSummary() {
+        val st = cDragonRepo.loadCachedStatic()
+        val sig = cDragonRepo.loadCachedIconSignatures()
+        val meta = metaRepo.loadCachedMeta()
+        if (st == null && meta == null) {
+            dataStatusText.text = "Chưa có cache. Bấm nút bên dưới để tải gói rút gọn (~240 KB)."
+            return
+        }
+        dataStatusText.text = buildString {
+            if (st != null) {
+                append("Patch ${st.patch} • Mùa ${st.setNumber} (${st.setMutator})\n")
+                append("Tướng: ${st.champions.size} | Lõi: ${st.augments.size} | Ấn: ${st.emblems.size}\n")
+            }
+            if (sig != null) {
+                append("Chữ ký icon (dHash+Hist): ${sig.totalCount}\n")
+            }
+            if (meta != null) {
+                val tag = if (meta.isSampleData) "mẫu" else meta.source
+                append("Meta ($tag): ${meta.augments.size} lõi, ${meta.artifacts.size} tạo tác, ${meta.comps.size} bài")
+            } else {
+                append("Meta: chưa tải")
+            }
+        }
+    }
+
+    private fun syncGameData() {
+        syncDataButton.isEnabled = false
+        syncDataButton.text = "Đang đồng bộ..."
+        uiScope.launch {
+            val stRes = cDragonRepo.syncStaticAndIcons(force = false)
+            val metaRes = metaRepo.syncMeta(force = false)
+            renderCachedDataSummary()
+            syncDataButton.isEnabled = true
+            syncDataButton.text = "Cập nhật dữ liệu Patch & Meta"
+            val summary = if (stRes.success && metaRes.success) {
+                "OK • Patch ${stRes.patch} (Mùa ${stRes.setNumber}, ${stRes.iconCount} icon)"
+            } else {
+                "Trạng thái: ${stRes.message} | ${metaRes.message}"
+            }
+            Toast.makeText(this@MainActivity, summary, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun observeCaptureState() {
@@ -212,14 +303,8 @@ class MainActivity : Activity() {
 
     private fun refreshPermissionStatus() {
         val granted = Settings.canDrawOverlays(this)
-        overlayStatusText.text = if (granted) {
-            "Quyền Overlay: Đã cấp"
-        } else {
-            "Quyền Overlay: Chưa cấp"
-        }
-        overlayStatusText.setTextColor(
-            Color.parseColor(if (granted) "#4ADE80" else "#FACC15")
-        )
+        overlayStatusText.text = if (granted) "Quyền Overlay: Đã cấp" else "Quyền Overlay: Chưa cấp"
+        overlayStatusText.setTextColor(Color.parseColor(if (granted) "#4ADE80" else "#FACC15"))
     }
 
     private fun startOverlayFlow() {
@@ -228,7 +313,6 @@ class MainActivity : Activity() {
             openOverlayPermissionSettings()
             return
         }
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
@@ -240,7 +324,6 @@ class MainActivity : Activity() {
             )
             return
         }
-
         launchMediaProjectionPrompt()
     }
 
@@ -251,11 +334,9 @@ class MainActivity : Activity() {
     }
 
     private fun openOverlayPermissionSettings() {
-        val intent = Intent(
-            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-            Uri.parse("package:$packageName")
+        startActivity(
+            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
         )
-        startActivity(intent)
     }
 
     private fun cardContainer(): LinearLayout = LinearLayout(this).apply {
@@ -263,11 +344,10 @@ class MainActivity : Activity() {
         val p = dp(14)
         setPadding(p, p, p, p)
         background = roundedBg("#1E293B", "#334155")
-        val lp = LinearLayout.LayoutParams(
+        layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(14) }
-        layoutParams = lp
+        ).apply { bottomMargin = dp(12) }
     }
 
     private fun actionButton(label: String, hexColor: String, onClick: () -> Unit): TextView = TextView(this).apply {
@@ -276,13 +356,12 @@ class MainActivity : Activity() {
         setTextColor(Color.WHITE)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         paint.isFakeBoldText = true
-        setPadding(dp(14), dp(13), dp(14), dp(13))
+        setPadding(dp(14), dp(12), dp(14), dp(12))
         background = roundedBg(hexColor)
-        val lp = LinearLayout.LayoutParams(
+        layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(10) }
-        layoutParams = lp
         setOnClickListener { onClick() }
     }
 

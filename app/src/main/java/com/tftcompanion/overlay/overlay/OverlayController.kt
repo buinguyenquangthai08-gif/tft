@@ -11,7 +11,8 @@ import com.tftcompanion.overlay.core.model.RoiConfig
 
 /**
  * Quản lý vòng đời 3 cửa sổ WindowManager:
- * 1. [OverlayCanvasView]: LUÔN gắn FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE để chạm xuyên xuống game.
+ * 1. [OverlayCanvasView]: LUÔN gắn FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE để chạm xuyên 100% xuống game.
+ *    Mặc định ẩn khung debug ROI — chỉ vẽ thẻ Tier Lõi / viền Shop khi phát hiện hoặc khi bật Debug thủ công.
  * 2. [BubbleView]: nhận chạm kéo thả / chạm nhanh / nhấn giữ, vẫn FLAG_NOT_FOCUSABLE.
  * 3. [MiniPanelView]: nhận chạm điều khiển, vẫn FLAG_NOT_FOCUSABLE.
  */
@@ -19,7 +20,6 @@ class OverlayController(
     private val context: Context,
     private val onScanOnce: () -> Unit,
     private val onToggleAuto: () -> Unit,
-    private val onToggleGuides: () -> Unit,
     private val onOpenCalibration: () -> Unit,
     private val onStopService: () -> Unit
 ) {
@@ -34,10 +34,12 @@ class OverlayController(
     private var isAttached = false
     private var isPanelOpen = false
     private var lastSnapshot = CaptureSnapshot()
+    private var lastRenderState = OverlayRenderState.EMPTY
 
-    fun attach(roiConfig: RoiConfig, showGuides: Boolean) {
+    fun attach(roiConfig: RoiConfig, showDebugGuides: Boolean) {
+        lastRenderState = lastRenderState.copy(showDebugGuides = showDebugGuides)
         if (isAttached) {
-            updateGuides(roiConfig, showGuides)
+            updateOverlay(roiConfig, lastRenderState)
             return
         }
 
@@ -45,7 +47,7 @@ class OverlayController(
 
         // 1. Lớp Canvas vẽ xuyên chạm (BẮT BUỘC FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE)
         val overlayCanvas = OverlayCanvasView(context).apply {
-            updateRoiGuides(roiConfig, showGuides)
+            update(roiConfig, lastRenderState)
         }
         val canvasLp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -99,11 +101,22 @@ class OverlayController(
         panelView?.bind(snapshot)
     }
 
-    fun updateGuides(roiConfig: RoiConfig, showGuides: Boolean) {
-        canvasView?.updateRoiGuides(roiConfig, showGuides)
+    fun updateOverlay(roiConfig: RoiConfig, renderState: OverlayRenderState) {
+        lastRenderState = renderState
+        canvasView?.update(roiConfig, renderState)
     }
 
-    fun onConfigurationChanged() {
+    fun updateDebugGuides(roiConfig: RoiConfig, showDebugGuides: Boolean) {
+        lastRenderState = lastRenderState.copy(showDebugGuides = showDebugGuides)
+        canvasView?.update(roiConfig, lastRenderState)
+    }
+
+    fun clearVipOverlays() {
+        lastRenderState = lastRenderState.copy(augmentBadges = emptyList(), shopHighlights = emptyList())
+        canvasView?.clearVipOverlays()
+    }
+
+    fun onConfigurationChanged(roiConfig: RoiConfig) {
         if (!isAttached) return
         val bp = bubbleParams ?: return
         val screen = screenSize()
@@ -111,6 +124,7 @@ class OverlayController(
         bp.y = bp.y.coerceIn(dp(16), maxY)
         snapBubbleToEdge()
         if (isPanelOpen) positionPanelNearBubble()
+        canvasView?.update(roiConfig, lastRenderState)
     }
 
     fun closePanel() {
@@ -128,6 +142,7 @@ class OverlayController(
         bubbleView = null
         canvasView = null
         bubbleParams = null
+        lastRenderState = OverlayRenderState.EMPTY
         isAttached = false
     }
 
@@ -143,7 +158,6 @@ class OverlayController(
                 closePanel()
             },
             onToggleAuto = { onToggleAuto() },
-            onToggleGuides = { onToggleGuides() },
             onOpenCalibration = {
                 closePanel()
                 onOpenCalibration()
@@ -206,7 +220,7 @@ class OverlayController(
         val (screenW, screenH) = screenSize()
         val bubbleSize = dp(BubbleView.BUBBLE_SIZE_DP.toInt())
         val panelW = dp(208)
-        val panelH = dp(260)
+        val panelH = dp(224)
         val gap = dp(8)
 
         pp.x = if (bp.x + bubbleSize / 2 < screenW / 2) {

@@ -30,23 +30,39 @@ Tệp này lưu toàn bộ nguyên tắc kỹ thuật và bảo mật **bắt bu
 - Xử lý `onCapturedContentResize(width, height)` bằng `virtualDisplay.resize(...)` + `setSurface(...)` (không gọi `createVirtualDisplay()` lần thứ hai).
 - Consent token của `MediaProjection` trên Android 14+ là **dùng 1 lần**: KHÔNG lưu cache qua restart, KHÔNG khởi động từ `BOOT_COMPLETED`.
 
-## 4. Tọa độ ROI & Calibration
-- Mọi vùng quét ROI (**3 thẻ Lõi Nâng Cấp**, **5 ô Shop**, **Kho Đồ**, **Thanh Vòng/Vàng**) bắt buộc lưu dưới dạng tọa độ tỷ lệ phần trăm chuẩn hóa `0.0f..1.0f` để tương thích mọi tỷ lệ màn hình.
-- `CalibrationActivity` bắt buộc chạy xoay ngang (`sensorLandscape`) và có nút chọn ảnh chụp màn hình từ Thư viện qua **System Photo Picker** (`ACTION_PICK_IMAGES` / fallback `ACTION_OPEN_DOCUMENT`, không xin quyền đọc toàn bộ bộ nhớ ảnh) làm ảnh nền để người dùng kéo căn chỉnh 4 nhóm ROI trùng khít giao diện TFT thật.
+## 4. Bố cục TFT Mobile, Tọa độ ROI & Auto-Detect
+- **Mặc định ẨN 100% khung nét đứt ROI** khi chạy overlay trong game. Chỉ vẽ giao diện VIP gọn đẹp (thẻ Gợi Ý Tier Lõi, viền sáng + badge "MUA" trên Shop) khi thực sự phát hiện đúng màn hình đó và **tự xóa ngay** khi đóng. Khung debug chỉ hiện khi bật thủ công trong Cài đặt.
+- **Tự động nhận diện (không bắt kéo căn ROI Lõi/Shop thủ công)**:
+  - **Lõi Nâng Cấp & Shop**: dùng ML Kit OCR lấy trực tiếp `boundingBox` (`Rect`) của dòng chữ, fuzzy match `vi_vn` + `en_us`, tự vẽ badge đè lên đúng vị trí thẻ/ô vừa quét.
+  - **Board State siêu nhẹ (< 80 MB RAM)**: KHÔNG dùng model 3D nhận diện tướng đánh nhau. Quét icon 2D phẳng + số sao ở bảng **Sát Thương/Chống Chịu bên phải** (kết hợp cột **Tộc/Hệ bên trái**) bằng `dHash + Color Histogram`.
+- Mọi vùng quét ROI phụ trợ/cố định lưu theo tọa độ tỷ lệ `0.0f..1.0f` đúng bố cục **TFT Mobile (landscape)**:
+  - `Round/Stage` (thanh giữa trên cùng, tách riêng không gộp Vàng)
+  - `Gold` (góc dưới phải)
+  - `Level/XP` (góc dưới trái)
+  - `Item Bench` (cột dọc sát mép trái từ trên xuống, hỗ trợ tối đa 2 cột dọc)
+  - `Traits` (cột Tộc/Hệ bên trái)
+  - `Board Damage` (bảng Sát thương/Chống chịu bên phải chứa icon 2D + số sao)
+  - `Shop` (dải ngang **trên/giữa màn hình** khi mở Shop — không phải hàng chờ ở đáy!)
+  - `Augments` (vùng tìm kiếm dự phòng ở giữa màn hình)
+- `CalibrationActivity` bắt buộc chạy xoay ngang (`sensorLandscape`) và có nút chọn ảnh chụp màn hình từ Thư viện qua **System Photo Picker** (`ACTION_PICK_IMAGES` / fallback `ACTION_OPEN_DOCUMENT`, không xin quyền đọc toàn bộ bộ nhớ ảnh) làm ảnh nền.
 - Hỗ trợ chuẩn hóa display cutout (`LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`).
 
 ## 5. Pipeline dữ liệu (Giai đoạn 2) & Vision (Giai đoạn 3)
-- **CommunityDragon**: GitHub Actions (`scripts/compact_cdragon.py`) tải `vi_vn.json` + `en_us.json`, lọc gọn thành `tft_static.min.json` (**< 500 KB**), **tính sẵn chữ ký `dHash + Color Histogram`** của icon mảnh đồ & Ấn vào file JSON rút gọn (app không tải hàng trăm PNG lẻ). Trên điện thoại có fallback streaming `android.util.JsonReader` (không nạp toàn bộ file ~23.7 MB vào DOM heap).
-- **Thống kê meta**: tách riêng `data/meta_stats.json` theo schema chuẩn trong `data/schema/meta_stats.schema.json`. Script `scripts/update_meta.py` thiết kế dạng module (dễ cắm `RIOT_API_KEY` qua GitHub Secrets hoặc nguồn khác mà không sửa code Android).
+- **CommunityDragon**: GitHub Actions (`scripts/compact_cdragon.py`) tự kiểm tra `setData` lấy mùa hiện tại cao nhất (không hardcode), tải `vi_vn.json` + `en_us.json`, xuất:
+  - `data/tft_static.min.json` (**< 500 KB**): tướng, tộc/hệ, mảnh đồ, Ấn, trang bị ghép, Lõi nâng cấp (cả `vi` + `en`).
+  - `data/icon_signatures.json`: chữ ký **`64-bit dHash + Color Histogram 16-bin`** (center-crop bỏ viền 12%) của cả **Mảnh đồ/Ấn** lẫn **Icon 2D Tướng** (từ `tileIcon`).
+  - Trên điện thoại: `CDragonRepository` kiểm tra `ETag`, cache cục bộ và có fallback streaming `android.util.JsonReader` (không nạp toàn bộ file ~24 MB vào DOM heap).
+- **Thống kê meta**: tách riêng `data/meta_stats.json` theo schema chuẩn trong `data/schema/meta_stats.schema.json` (có Tier `S+/S/A/B/C`, `avp`, `top4`, `hint`, `antiOverlapTags`). Script `scripts/update_meta.py` thiết kế dạng module (dễ cắm `RIOT_API_KEY` qua GitHub Secrets hoặc nguồn khác mà không sửa code Android).
 - **ML Kit OCR**: dùng bản **unbundled** (`com.google.android.gms:play-services-mlkit-text-recognition`), chuẩn hóa bỏ dấu tiếng Việt (NFD + `đ -> d`) kèm fuzzy matching cả `vi_vn` và `en_us`.
 
 ## 6. CI/CD bắt buộc
 - Duy trì `.github/workflows/build-apk.yml` chạy trên `ubuntu-latest` với JDK 17.
 - Mỗi lần push code: chạy unit test JVM (`./gradlew testDebugUnitTest`), biên dịch debug APK (`./gradlew assembleDebug`), và upload artifact tên `app-debug.apk`.
+- Duy trì `.github/workflows/update-data.yml` (có `[skip ci]` khi bot tự commit dữ liệu mới).
 - Trước khi push các thay đổi Android, chạy kiểm tra Gradle test và `assembleDebug` cục bộ pass.
 
 ## 7. Lộ trình 4 giai đoạn
-1. **GĐ 1 (MVP)**: `AGENTS.md`, khung Kotlin AGP 8.x, `CaptureService` MediaProjection Android 14/15, `FrameDiffer`, `BubbleView` + `MiniPanelView` + `OverlayCanvasView` xuyên chạm, `CalibrationActivity` có System Photo Picker, unit test, workflow `build-apk.yml`.
-2. **GĐ 2 (Data Pipeline)**: schema `meta_stats.json`, `scripts/update_meta.py` dạng module, `scripts/compact_cdragon.py` (kèm `dHash + Histogram` icon), workflow `update-data.yml`, `CDragonRepository` (fallback `JsonReader`) + `MetaRepository`.
-3. **GĐ 3 (On-Device Vision)**: ML Kit OCR unbundled, `TextNorm` + `FuzzyMatcher` VI/EN, `IconMatcher` dHash + Color Histogram thuần Kotlin.
-4. **GĐ 4 (Tính năng VIP)**: chấm điểm Lõi/Tạo Tác đè lên thẻ, tìm bài theo Đồ/Ấn (phạt trùng chỉ số), ghim đội hình mini tự đánh dấu Shop, Matchup Tracker.
+1. **GĐ 1 (MVP)**: `AGENTS.md`, khung Kotlin AGP 8.x, `CaptureService` MediaProjection Android 14/15, `FrameDiffer`, `BubbleView` + `MiniPanelView` + `OverlayCanvasView` xuyên chạm (mặc định ẩn khung debug ROI), `CalibrationActivity` bố cục TFT Mobile có System Photo Picker, unit test, workflow `build-apk.yml`.
+2. **GĐ 2 (Data Pipeline)**: `scripts/compact_cdragon.py` xuất `tft_static.min.json` (< 500 KB) + `icon_signatures.json` (center-crop 12% `dHash + Histogram` cho Đồ/Ấn & Icon 2D Tướng), `data/schema/meta_stats.schema.json`, `scripts/update_meta.py` dạng module, workflow `update-data.yml`, `CDragonRepository` (ETag + fallback `JsonReader`) + `MetaRepository`.
+3. **GĐ 3 (On-Device Vision)**: ML Kit OCR unbundled lấy `boundingBox` tự động nhận diện Lõi & Shop, `TextNorm` + `FuzzyMatcher` VI/EN, `IconMatcher` dHash + Color Histogram quét Kho Đồ & Bảng Sát Thương (tạo `BoardState`).
+4. **GĐ 4 (Tính năng VIP)**: chấm điểm Lõi/Tạo Tác theo bối cảnh `BoardState` đè lên thẻ chọn, tìm bài theo Đồ/Ấn (phạt trùng chỉ số `antiOverlapTags`), ghim đội hình mini tự đánh dấu Shop (`MUA`), Matchup Tracker.

@@ -13,12 +13,11 @@ import android.view.View
 import com.tftcompanion.overlay.core.model.NormalizedRect
 import com.tftcompanion.overlay.core.model.RoiConfig
 import com.tftcompanion.overlay.core.model.RoiGroup
-import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
- * Canvas tương tác kéo thả & thay đổi kích thước 4 nhóm ROI theo tọa độ tỷ lệ 0.0..1.0.
- * Hỗ trợ hiển thị ảnh chụp màn hình game TFT làm nền (RGB_565 downsampled).
+ * Canvas kéo thả & resize các vùng ROI đúng bố cục TFT Mobile (landscape).
+ * Hỗ trợ ảnh chụp màn hình game TFT làm nền (RGB_565 downsampled).
  */
 class RoiEditorView(
     context: Context,
@@ -31,16 +30,12 @@ class RoiEditorView(
             invalidate()
         }
 
-    var activeGroup: RoiGroup = RoiGroup.AUGMENTS
+    var activeGroup: RoiGroup = RoiGroup.ITEMS
         set(value) {
             field = value
             invalidate()
         }
 
-    /**
-     * true: kéo/resize cả khung bao nhóm (chia đều 3 thẻ Lõi / 5 ô Shop).
-     * false: tinh chỉnh độc lập từng ô.
-     */
     var groupMode: Boolean = true
         set(value) {
             field = value
@@ -54,7 +49,7 @@ class RoiEditorView(
     private val rectBuf = RectF()
 
     private val bgPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val dimPaint = Paint().apply { color = Color.argb(65, 2, 6, 23) }
+    private val dimPaint = Paint().apply { color = Color.argb(60, 2, 6, 23) }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val activeStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -62,7 +57,7 @@ class RoiEditorView(
     }
     private val inactiveStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = dp(1.5f)
+        strokeWidth = dp(1.4f)
         pathEffect = DashPathEffect(floatArrayOf(dp(6f), dp(5f)), 0f)
     }
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -75,19 +70,19 @@ class RoiEditorView(
     }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = dp(11.5f)
+        textSize = dp(10.5f)
         isFakeBoldText = true
     }
     private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(190, 15, 23, 42)
+        color = Color.argb(195, 15, 23, 42)
     }
     private val warningPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#FDE047")
-        textSize = dp(11f)
+        textSize = dp(10.5f)
         isFakeBoldText = true
     }
     private val gridPaint = Paint().apply {
-        color = Color.argb(36, 148, 163, 184)
+        color = Color.argb(32, 148, 163, 184)
         strokeWidth = dp(1f)
     }
 
@@ -136,11 +131,11 @@ class RoiEditorView(
             drawReferenceGrid(canvas, w, h)
         }
 
-        // Vẽ các nhóm không chọn trước (nét đứt mờ)
+        // Nhóm không chọn (nét đứt mờ)
         RoiGroup.entries.filter { it != activeGroup }.forEach { group ->
             val color = colorFor(group)
-            inactiveStroke.color = Color.argb(150, Color.red(color), Color.green(color), Color.blue(color))
-            fillPaint.color = Color.argb(20, Color.red(color), Color.green(color), Color.blue(color))
+            inactiveStroke.color = Color.argb(140, Color.red(color), Color.green(color), Color.blue(color))
+            fillPaint.color = Color.argb(16, Color.red(color), Color.green(color), Color.blue(color))
             roiConfig.rectsFor(group).forEachIndexed { idx, rect ->
                 toScreenRect(rect, w, h, rectBuf)
                 canvas.drawRoundRect(rectBuf, dp(5f), dp(5f), fillPaint)
@@ -149,7 +144,7 @@ class RoiEditorView(
             }
         }
 
-        // Vẽ nhóm đang chỉnh sửa
+        // Nhóm đang chọn
         val activeColor = colorFor(activeGroup)
         val activeRects = roiConfig.rectsFor(activeGroup)
         activeStroke.color = activeColor
@@ -176,10 +171,10 @@ class RoiEditorView(
         warningText?.let { msg ->
             val textW = warningPaint.measureText(msg)
             val pad = dp(8f)
-            val boxTop = h - dp(36f)
-            rectBuf.set(dp(10f), boxTop, dp(10f) + textW + pad * 2, boxTop + dp(24f))
+            val boxTop = h - dp(34f)
+            rectBuf.set(dp(10f), boxTop, dp(10f) + textW + pad * 2, boxTop + dp(22f))
             canvas.drawRoundRect(rectBuf, dp(6f), dp(6f), badgeBgPaint)
-            canvas.drawText(msg, rectBuf.left + pad, rectBuf.top + dp(16f), warningPaint)
+            canvas.drawText(msg, rectBuf.left + pad, rectBuf.top + dp(15f), warningPaint)
         }
     }
 
@@ -234,7 +229,7 @@ class RoiEditorView(
                 if (box != null) {
                     val updatedBox = applyDrag(box, handle, dxNorm, dyNorm)
                     val count = roiConfig.rectsFor(activeGroup).size
-                    val gapRatio = if (activeGroup == RoiGroup.AUGMENTS) 0.05f else 0.015f
+                    val gapRatio = if (activeGroup == RoiGroup.AUGMENTS) 0.045f else 0.014f
                     roiConfig = roiConfig.withGroup(activeGroup, RoiConfig.splitHorizontal(updatedBox, count, gapRatio))
                     return true
                 } else if (single != null && dragIndex >= 0) {
@@ -310,12 +305,7 @@ class RoiEditorView(
     private fun drawHandles(canvas: Canvas, r: RectF, color: Int) {
         val radius = dp(7f)
         handleRingPaint.color = color
-        val points = arrayOf(
-            r.left to r.top,
-            r.right to r.top,
-            r.left to r.bottom,
-            r.right to r.bottom
-        )
+        val points = arrayOf(r.left to r.top, r.right to r.top, r.left to r.bottom, r.right to r.bottom)
         for ((x, y) in points) {
             canvas.drawCircle(x, y, radius, handlePaint)
             canvas.drawCircle(x, y, radius, handleRingPaint)
@@ -325,12 +315,12 @@ class RoiEditorView(
     private fun drawSmallLabel(canvas: Canvas, r: RectF, label: String) {
         val padX = dp(5f)
         val tw = labelPaint.measureText(label)
-        val bh = dp(18f)
-        val bx = r.left + dp(4f)
-        val by = (r.top + dp(4f)).coerceAtMost(r.bottom - bh)
+        val bh = dp(17f)
+        val bx = r.left + dp(3f)
+        val by = (r.top + dp(3f)).coerceAtMost((r.bottom - bh).coerceAtLeast(r.top))
         val bgRect = RectF(bx, by, bx + tw + padX * 2, by + bh)
         canvas.drawRoundRect(bgRect, dp(4f), dp(4f), badgeBgPaint)
-        canvas.drawText(label, bx + padX, by + dp(13f), labelPaint)
+        canvas.drawText(label, bx + padX, by + dp(12.5f), labelPaint)
     }
 
     private fun drawReferenceGrid(canvas: Canvas, w: Float, h: Float) {
@@ -347,17 +337,25 @@ class RoiEditorView(
     }
 
     private fun shortLabel(group: RoiGroup, idx: Int): String = when (group) {
-        RoiGroup.AUGMENTS -> "Lõi ${idx + 1}"
-        RoiGroup.SHOP -> "Shop ${idx + 1}"
+        RoiGroup.ROUND_STAGE -> "Vòng"
+        RoiGroup.GOLD -> "Vàng"
+        RoiGroup.LEVEL_XP -> "Cấp/XP"
         RoiGroup.ITEMS -> "Kho đồ"
-        RoiGroup.ROUND_GOLD -> "Vòng/Vàng"
+        RoiGroup.TRAITS -> "Tộc/Hệ"
+        RoiGroup.BOARD_DAMAGE -> "Bảng ST"
+        RoiGroup.SHOP -> "Shop ${idx + 1}"
+        RoiGroup.AUGMENTS -> "Lõi ${idx + 1}"
     }
 
     private fun colorFor(group: RoiGroup): Int = when (group) {
-        RoiGroup.AUGMENTS -> Color.parseColor("#38BDF8")
-        RoiGroup.SHOP -> Color.parseColor("#FACC15")
+        RoiGroup.ROUND_STAGE -> Color.parseColor("#FB923C")
+        RoiGroup.GOLD -> Color.parseColor("#FDE047")
+        RoiGroup.LEVEL_XP -> Color.parseColor("#C084FC")
         RoiGroup.ITEMS -> Color.parseColor("#4ADE80")
-        RoiGroup.ROUND_GOLD -> Color.parseColor("#FB923C")
+        RoiGroup.TRAITS -> Color.parseColor("#2DD4BF")
+        RoiGroup.BOARD_DAMAGE -> Color.parseColor("#F87171")
+        RoiGroup.SHOP -> Color.parseColor("#FACC15")
+        RoiGroup.AUGMENTS -> Color.parseColor("#38BDF8")
     }
 
     private fun dp(value: Float): Float = value * resources.displayMetrics.density

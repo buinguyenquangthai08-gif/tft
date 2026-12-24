@@ -1,32 +1,25 @@
 # TFT Companion (Android Overlay)
 
-Ứng dụng Android hỗ trợ Đấu Trường Chân Lý (TFT Mobile) siêu nhẹ RAM (**mục tiêu < 80 MB chạy nền**), hoạt động **100% thụ động an toàn** (chụp màn hình `MediaProjection` + cửa sổ nổi `SYSTEM_ALERT_WINDOW`).
+Ứng dụng Android hỗ trợ **TFT Mobile (landscape)** siêu nhẹ RAM (**mục tiêu < 80 MB chạy nền**), hoạt động **100% thụ động an toàn** (chụp màn hình `MediaProjection` + cửa sổ nổi xuyên chạm `SYSTEM_ALERT_WINDOW`).
 
 > Đọc đầy đủ các ràng buộc kỹ thuật bắt buộc trong [AGENTS.md](AGENTS.md).
 
-## Trạng thái hiện tại: Giai đoạn 1 (MVP)
-- [x] `AGENTS.md` lưu toàn bộ ràng buộc an toàn, RAM, Android 14/15, ROI %, CI/CD.
-- [x] Khung project Android Kotlin (`minSdk 26`, `compileSdk 35`, `targetSdk 35`, AGP `8.7.3`, JDK 17).
-- [x] `CaptureService` Foreground Service `MediaProjection` chuẩn Android 14/15 (chụp 1 chạm hoặc auto ~0.7 FPS kèm `FrameDiffer` bỏ qua khung hình trùng không cấp phát `Bitmap`).
-- [x] `OverlayCanvasView` xuyên chạm (`FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE`), `BubbleView` kéo thả + `MiniPanelView` hiển thị RAM PSS trực tiếp.
-- [x] `CalibrationActivity` xoay ngang fullscreen, chọn ảnh chụp màn hình TFT thật từ Thư viện qua **System Photo Picker** làm nền để căn chỉnh 4 nhóm ROI (**3 thẻ Lõi**, **5 ô Shop**, **Kho Đồ**, **Vòng/Vàng**) theo tọa độ `0.0..1.0`.
-- [x] Unit tests JVM (`RoiConfigTest`, `RoiCropperTest`, `FrameDifferTest`, `TextNormTest`).
-- [x] GitHub Actions `.github/workflows/build-apk.yml` tự động test, build và xuất artifact `app-debug.apk`.
+## Trạng thái hiện tại: Fix GĐ 1 (TFT Mobile) + Hoàn thành GĐ 2 (Data Pipeline)
+- [x] **Mặc định ẨN 100% khung nét đứt ROI** khi chạy overlay trong game (chỉ bật nếu gạt công tắc Debug thủ công trong `MainActivity`).
+- [x] **Bố cục chuẩn TFT Mobile (landscape)**: `Vòng` (thanh giữa trên cùng, tách riêng), `Vàng` (góc dưới phải), `Cấp/XP` (góc dưới trái), `Kho đồ` (cột dọc sát mép trái, hỗ trợ 2 cột), `Tộc/Hệ` (cột dọc bên trái), `Bảng ST` (bảng sát thương bên phải chứa icon 2D + số sao), `Shop (5 ô)` ở **dải ngang trên/giữa màn hình** khi mở Shop, `Lõi (dự phòng)`.
+- [x] **`OverlayCanvasView` VIP ready** (vẫn gắn bắt buộc `FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE`): hỗ trợ vẽ thẻ Gợi Ý Tier Lõi (`S+/S/A/B/C`, `AVP`, `Top 4%`, gợi ý ngắn) đè trên `boundingBox` OCR và viền sáng `"MUA"` trên Shop; tự ẩn ngay khi đóng màn hình.
+- [x] **Data Pipeline (GĐ 2)**:
+  - `scripts/compact_cdragon.py`: tự lấy mùa chuẩn cao nhất trong `setData` (`TFTSet18`, patch `16.24`), xuất `data/tft_static.min.json` (**~81 KB** < 500 KB) và `data/icon_signatures.json` (**~11 KB**, chữ ký `64-bit dHash + 16-bin Color Histogram`, center-crop bỏ viền 12% cho Mảnh đồ, Ấn & Icon 2D Tướng từ `tileIcon`).
+  - `data/schema/meta_stats.schema.json` + `scripts/update_meta.py` (dạng module hỗ trợ `RIOT_API_KEY` qua GitHub Secrets, fallback dữ liệu mẫu hợp schema `data/meta_stats.json`).
+  - `CDragonRepository` (kiểm tra `ETag` + fallback streaming `android.util.JsonReader`) & `MetaRepository`.
+  - `.github/workflows/update-data.yml` (có `[skip ci]`) & nâng cấp toàn bộ actions lên bản Node 24.
 
-## Cách tải APK cài thử
-1. Vào tab **Actions** trên GitHub repository này.
-2. Chọn lần chạy **Build Android APK** mới nhất có dấu tích xanh.
-3. Cuộn xuống mục **Artifacts** và tải `app-debug.apk`.
-4. Cài đặt lên điện thoại Android (cho phép cài từ nguồn không xác định nếu được hỏi).
+## Tải APK cài thử
+1. Vào tab **Actions** → chọn run **Build Android APK** xanh mới nhất.
+2. Mục **Artifacts** → tải **`app-debug.apk`**.
 
-## Hướng dẫn sử dụng MVP
-1. Mở **TFT Companion** -> **Cấp quyền hiển thị trên ứng dụng khác**.
-2. Mở **Calibration vùng quét (xoay ngang)** -> bấm **Chọn ảnh** để nạp 1 ảnh chụp màn hình TFT của máy bạn -> kéo chỉnh **Lõi (3)**, **Shop (5)**, **Kho đồ**, **Vòng / Vàng** (hỗ trợ chế độ **Kéo nhóm** hoặc **Từng ô**) -> bấm **Lưu**.
-3. Quay lại màn hình chính -> bấm **Bắt đầu bong bóng nổi** -> cấp quyền thông báo (Android 13+) và quyền chụp màn hình (`MediaProjection`).
-4. Chạm bong bóng nổi để bật/tắt **Hiện khung ROI**, **Quét 1 chạm**, **Bật Auto (0.7 FPS)** và theo dõi chỉ số **RAM PSS**.
-
-## Build cục bộ
+## Kiểm thử & Build cục bộ
 ```bash
+python3 -m unittest discover -s scripts/tests -v
 ./gradlew testDebugUnitTest assembleDebug
 ```
-APK debug nằm tại `app/build/outputs/apk/debug/app-debug.apk`.

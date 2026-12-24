@@ -37,12 +37,14 @@ class RoiConfigTest {
     }
 
     @Test
-    fun presetsStayWithinBoundsAndExpectedCounts() {
+    fun tftMobilePresetsMatchLandscapePositions() {
         RoiPreset.entries.forEach { preset ->
             val cfg = RoiConfig.preset(preset)
             assertEquals(3, cfg.augments.size)
             assertEquals(5, cfg.shop.size)
-            (cfg.augments + cfg.shop + listOf(cfg.items, cfg.roundGold)).forEach { r ->
+
+            // Tất cả vùng nằm gọn trong [0..1]
+            cfg.allRects().forEach { r ->
                 assertTrue("left >= 0", r.left >= 0f)
                 assertTrue("top >= 0", r.top >= 0f)
                 assertTrue("right <= 1", r.right <= 1f)
@@ -50,12 +52,28 @@ class RoiConfigTest {
                 assertTrue("right > left", r.right > r.left)
                 assertTrue("bottom > top", r.bottom > r.top)
             }
+
+            // Vòng đấu ở thanh giữa trên cùng (tách riêng khỏi Vàng góc dưới phải)
+            assertTrue("round top < 0.1", cfg.roundStage.top < 0.1f)
+            assertTrue("round centered", cfg.roundStage.centerX in 0.4f..0.6f)
+            assertTrue("gold bottom right", cfg.gold.left > 0.7f && cfg.gold.top > 0.75f)
+            // Cấp/XP góc dưới trái
+            assertTrue("levelXp bottom left", cfg.levelXp.right < 0.25f && cfg.levelXp.top > 0.7f)
+            // Kho đồ cột dọc sát mép trái
+            assertTrue("items left edge", cfg.items.left < 0.05f && cfg.items.height > cfg.items.width)
+            // Bảng Sát Thương bên phải
+            assertTrue("boardDamage right side", cfg.boardDamage.left > 0.75f)
+            // Shop 5 ô ở dải TRÊN/GIỮA màn hình khi mở Shop (KHÔNG ở đáy!)
+            cfg.shop.forEach { slot ->
+                assertTrue("shop upper band top < 0.2", slot.top < 0.2f)
+                assertTrue("shop upper band bottom < 0.5", slot.bottom < 0.5f)
+            }
         }
     }
 
     @Test
     fun splitHorizontalOrdersSlotsLeftToRight() {
-        val slots = RoiConfig.splitHorizontal(NormalizedRect(0.1f, 0.8f, 0.9f, 0.98f), count = 5, gapRatio = 0.02f)
+        val slots = RoiConfig.splitHorizontal(NormalizedRect(0.12f, 0.10f, 0.88f, 0.34f), count = 5, gapRatio = 0.015f)
         assertEquals(5, slots.size)
         for (i in 0 until slots.lastIndex) {
             assertTrue(slots[i].right <= slots[i + 1].left + 0.0001f)

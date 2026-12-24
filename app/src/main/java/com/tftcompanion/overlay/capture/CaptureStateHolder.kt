@@ -1,5 +1,6 @@
 package com.tftcompanion.overlay.capture
 
+import com.tftcompanion.overlay.core.model.BoardState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,7 +17,7 @@ enum class CaptureStatus(val labelVi: String) {
 data class CaptureSnapshot(
     val running: Boolean = false,
     val autoMode: Boolean = false,
-    val showGuides: Boolean = false,
+    val showDebugGuides: Boolean = false,
     val status: CaptureStatus = CaptureStatus.STOPPED,
     val capturedWidth: Int = 0,
     val capturedHeight: Int = 0,
@@ -24,6 +25,7 @@ data class CaptureSnapshot(
     val skippedCount: Int = 0,
     val processedCount: Int = 0,
     val lastPssMb: Float = 0f,
+    val boardState: BoardState = BoardState(),
     val lastMessage: String = "Chưa bật chụp màn hình"
 )
 

@@ -45,12 +45,9 @@ import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 
 /**
- * Foreground Service chụp màn hình thụ động bằng MediaProjection chuẩn Android 14/15 (targetSdk 35):
- * - Gọi startForeground(FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION) TRƯỚC getMediaProjection().
- * - Đăng ký MediaProjection.Callback TRƯỚC createVirtualDisplay().
- * - Xử lý onCapturedContentResize() bằng resize()/setSurface() thay vì tạo lại VirtualDisplay.
- * - Không cache token qua restart, không khởi động từ BOOT_COMPLETED.
- * - Dùng maxImages=2, luôn close() Image và recycle() Bitmap tạm ngay trong finally.
+ * Foreground Service chụp màn hình thụ động bằng MediaProjection chuẩn Android 14/15 (targetSdk 35).
+ * Mặc định ẨN 100% khung nét đứt ROI khi chạy trong game — chỉ hiện VIP badge khi GĐ 3 phát hiện
+ * đúng màn hình Lõi/Shop, hoặc khung debug nếu người dùng chủ động bật trong Cài đặt.
  */
 class CaptureService : Service() {
 
@@ -91,7 +88,6 @@ class CaptureService : Service() {
             context = this,
             onScanOnce = { requestScan(force = true) },
             onToggleAuto = { toggleAutoMode() },
-            onToggleGuides = { toggleGuides() },
             onOpenCalibration = { openCalibration() },
             onStopService = { stopServiceGracefully("Đã tắt overlay") }
         )
@@ -110,13 +106,16 @@ class CaptureService : Service() {
             }
 
             ACTION_REFRESH_ROIS -> {
-                overlayController.updateGuides(roiStore.load(), roiStore.showRoiGuides)
+                val showDebug = roiStore.showDebugRoiGuides
+                overlayController.updateDebugGuides(roiStore.load(), showDebug)
+                CaptureStateHolder.update { it.copy(showDebugGuides = showDebug) }
+                overlayController.updateState(CaptureStateHolder.state.value)
                 return START_NOT_STICKY
             }
 
             ACTION_START -> {
-                // Bắt buộc gọi startForeground với type mediaProjection TRƯỚC khi lấy MediaProjection (API 34/35)
-                startForegroundWithType(buildNotification("Đang chạy nền an toàn (chế độ thụ động)"))
+                // Bắt buộc gọi startForeground với type mediaProjection TRƯỚC getMediaProjection() (API 34/35)
+                startForegroundWithType(buildNotification("Đang chạy nền an toàn (ẩn khung debug)"))
 
                 if (!Settings.canDrawOverlays(this)) {
                     stopServiceGracefully("Thiếu quyền hiển thị trên ứng dụng khác")
@@ -136,9 +135,9 @@ class CaptureService : Service() {
                     return START_NOT_STICKY
                 }
 
+                val showDebug = roiStore.showDebugRoiGuides
                 if (mediaProjection != null) {
-                    // Token Android 14+ là single-use: không tái tạo phiên đang chạy bằng intent cũ
-                    overlayController.attach(roiStore.load(), roiStore.showRoiGuides)
+                    overlayController.attach(roiStore.load(), showDebug)
                     return START_NOT_STICKY
                 }
 
@@ -147,19 +146,18 @@ class CaptureService : Service() {
                     return START_NOT_STICKY
                 }
 
-                val guidesVisible = roiStore.showRoiGuides
-                overlayController.attach(roiStore.load(), guidesVisible)
+                overlayController.attach(roiStore.load(), showDebug)
                 val pssMb = readPssMb()
                 CaptureStateHolder.update {
                     it.copy(
                         running = true,
                         autoMode = false,
-                        showGuides = guidesVisible,
+                        showDebugGuides = showDebug,
                         status = CaptureStatus.READY,
                         capturedWidth = captureWidth,
                         capturedHeight = captureHeight,
                         lastPssMb = pssMb,
-                        lastMessage = "Sẵn sàng • ${captureWidth}x${captureHeight}"
+                        lastMessage = "Sẵn sàng • ${captureWidth}x${captureHeight} (ẩn khung debug)"
                     )
                 }
                 overlayController.updateState(CaptureStateHolder.state.value)
@@ -177,8 +175,7 @@ class CaptureService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        overlayController.onConfigurationChanged()
-        overlayController.updateGuides(roiStore.load(), roiStore.showRoiGuides)
+        overlayController.onConfigurationChanged(roiStore.load())
         if (virtualDisplay != null) {
             val (w, h) = currentDisplaySize()
             resizeCaptureSurface(w, h)
@@ -266,6 +263,7 @@ class CaptureService : Service() {
         if (currentlyAuto) {
             autoScanJob?.cancel()
             autoScanJob = null
+            overlayController.clearVipOverlays()
             CaptureStateHolder.update {
                 it.copy(autoMode = false, status = CaptureStatus.READY, lastMessage = "Đã tạm dừng Auto")
             }
@@ -286,15 +284,6 @@ class CaptureService : Service() {
                 delay(roiStore.captureIntervalMs)
             }
         }
-    }
-
-    private fun toggleGuides() {
-        val next = !roiStore.showRoiGuides
-        roiStore.showRoiGuides = next
-        val cfg = roiStore.load()
-        overlayController.updateGuides(cfg, next)
-        CaptureStateHolder.update { it.copy(showGuides = next) }
-        overlayController.updateState(CaptureStateHolder.state.value)
     }
 
     private fun openCalibration() {
@@ -332,11 +321,11 @@ class CaptureService : Service() {
                         )
                     }
 
-                    // Crop riêng từng vùng nhỏ từ ByteBuffer (KHÔNG tạo Bitmap full-screen) và recycle ngay.
+                    // Crop riêng từng vùng TFT Mobile nhỏ từ ByteBuffer (KHÔNG tạo Bitmap full-screen) và recycle ngay.
                     val cfg = roiStore.load()
                     var croppedCount = 0
-                    val sampleRois = cfg.augments + cfg.shop + listOf(cfg.items, cfg.roundGold)
-                    for (roi in sampleRois) {
+                    val boardRois = listOf(cfg.roundStage, cfg.gold, cfg.levelXp, cfg.items, cfg.traits, cfg.boardDamage)
+                    for (roi in boardRois) {
                         val bmp = extractRoiBitmap(
                             buffer = plane.buffer,
                             frameWidth = image.width,
@@ -347,7 +336,7 @@ class CaptureService : Service() {
                         )
                         try {
                             if (bmp != null) {
-                                // GĐ 3 sẽ đưa bmp vào ML Kit OCR hoặc dHash/Histogram ngay tại đây
+                                // GĐ 3 sẽ đọc OCR (Vòng/Vàng/Cấp/Tộc) & dHash/Histogram (Kho đồ, Bảng ST) ngay tại đây
                                 croppedCount++
                             }
                         } finally {
@@ -360,7 +349,7 @@ class CaptureService : Service() {
                         mad = diff.mad,
                         width = image.width,
                         height = image.height,
-                        roiSummary = "Đã kiểm tra $croppedCount ROI (đã recycle bitmap)"
+                        roiSummary = "Đã kiểm tra $croppedCount vùng TFT Mobile (recycle xong)"
                     )
                 } finally {
                     image?.close()
@@ -370,6 +359,10 @@ class CaptureService : Service() {
             isProcessingFrame = false
             val pssMb = readPssMb()
             if (outcome != null) {
+                if (!outcome.skipped) {
+                    // GĐ 3 sẽ thay bằng kết quả tự nhận diện Lõi/Shop thực tế; không thấy thì tự xóa badge ngay.
+                    overlayController.clearVipOverlays()
+                }
                 CaptureStateHolder.update { cur ->
                     val nextStatus = when {
                         outcome.skipped -> CaptureStatus.SKIPPED_DUP
@@ -392,10 +385,6 @@ class CaptureService : Service() {
         }
     }
 
-    /**
-     * Trích xuất trực tiếp 1 vùng ROI nhỏ từ RGBA ByteBuffer thành Bitmap kích thước đúng ROI
-     * để tránh cấp phát Bitmap toàn màn hình tốn RAM.
-     */
     private fun extractRoiBitmap(
         buffer: ByteBuffer,
         frameWidth: Int,

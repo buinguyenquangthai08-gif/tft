@@ -12,14 +12,13 @@ import com.tftcompanion.overlay.capture.CaptureSnapshot
 
 /**
  * Menu điều khiển gọn nhẹ đi kèm BubbleView (nhận chạm nhưng FLAG_NOT_FOCUSABLE).
- * Tạo hoàn toàn bằng code View cơ bản để giảm chi phí inflate và RAM.
+ * Không có nút bật khung nét đứt ROI trên menu chơi game — khung debug chỉ bật thủ công trong Cài đặt.
  */
 @SuppressLint("ViewConstructor")
 class MiniPanelView(
     context: Context,
     private val onScanOnce: () -> Unit,
     private val onToggleAuto: () -> Unit,
-    private val onToggleGuides: () -> Unit,
     private val onOpenCalibration: () -> Unit,
     private val onStopService: () -> Unit,
     private val onClosePanel: () -> Unit
@@ -27,7 +26,6 @@ class MiniPanelView(
 
     private val statusText: TextView
     private val autoButton: TextView
-    private val guideButton: TextView
 
     init {
         orientation = VERTICAL
@@ -68,9 +66,7 @@ class MiniPanelView(
         addView(actionButton("Quét 1 chạm", "#0284C7") { onScanOnce() })
         autoButton = actionButton("Bật Auto (0.7 FPS)", "#15803D") { onToggleAuto() }
         addView(autoButton)
-        guideButton = actionButton("Hiện khung ROI", "#334155") { onToggleGuides() }
-        addView(guideButton)
-        addView(actionButton("Căn chỉnh ROI", "#475569") { onOpenCalibration() })
+        addView(actionButton("Căn chỉnh TFT Mobile", "#475569") { onOpenCalibration() })
         addView(actionButton("Dừng dịch vụ", "#B91C1C") { onStopService() })
     }
 
@@ -86,7 +82,6 @@ class MiniPanelView(
         }
         autoButton.text = if (snapshot.autoMode) "Tắt Auto" else "Bật Auto (0.7 FPS)"
         autoButton.background = roundedBg(if (snapshot.autoMode) "#B45309" else "#15803D")
-        guideButton.text = if (snapshot.showGuides) "Ẩn khung ROI" else "Hiện khung ROI"
     }
 
     private fun actionButton(label: String, hexColor: String, onClick: () -> Unit): TextView {

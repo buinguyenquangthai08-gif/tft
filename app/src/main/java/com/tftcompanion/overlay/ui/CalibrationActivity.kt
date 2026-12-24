@@ -34,9 +34,8 @@ import java.io.FileOutputStream
 import kotlin.math.abs
 
 /**
- * Màn hình căn chỉnh 4 nhóm ROI ở chế độ xoay ngang fullscreen.
- * Bắt buộc có nút chọn ảnh chụp màn hình game TFT từ Thư viện qua System Photo Picker
- * (không xin quyền đọc toàn bộ bộ nhớ ảnh), giải mã RGB_565 + inSampleSize để nhẹ RAM.
+ * Màn hình căn chỉnh ROI phụ trợ theo bố cục TFT Mobile (xoay ngang fullscreen).
+ * Lưu ý: ở GĐ 3, Lõi Nâng Cấp & Shop sẽ tự nhận diện qua OCR boundingBox (không bắt buộc kéo căn thủ công).
  */
 class CalibrationActivity : Activity() {
 
@@ -122,12 +121,12 @@ class CalibrationActivity : Activity() {
         bar.addView(chipButton("Chọn ảnh") { openSystemPhotoPicker() })
         bar.addView(chipButton("Xóa nền") { clearBackgroundScreenshot() })
 
-        presetButton = chipButton("Preset: 20:9") {
+        presetButton = chipButton("Mobile 20:9") {
             val presets = RoiPreset.entries
             presetIndex = (presetIndex + 1) % presets.size
             val chosen = presets[presetIndex]
             editorView.roiConfig = roiStore.reset(chosen)
-            presetButton.text = "Preset: ${chosen.labelVi}"
+            presetButton.text = chosen.labelVi
             Toast.makeText(this, "Đã áp dụng preset ${chosen.labelVi}", Toast.LENGTH_SHORT).show()
         }
         bar.addView(presetButton)
@@ -167,10 +166,10 @@ class CalibrationActivity : Activity() {
     }
 
     /**
-     * Tự chuyển thanh công cụ xuống dưới khi căn chỉnh thanh Vòng/Vàng ở sát cạnh trên màn hình.
+     * Tự chuyển thanh công cụ xuống dưới khi căn chỉnh Vòng đấu hoặc dải Shop phía trên.
      */
     private fun repositionToolbarForGroup(group: RoiGroup) {
-        val top = group != RoiGroup.ROUND_GOLD
+        val top = group != RoiGroup.ROUND_STAGE && group != RoiGroup.SHOP
         toolbarScroll.layoutParams = toolbarLayoutParams(top)
     }
 
@@ -193,9 +192,7 @@ class CalibrationActivity : Activity() {
                 SdkExtensions.getExtensionVersion(Build.VERSION_CODES.R) >= 2)
 
         val intent = if (hasPhotoPicker) {
-            Intent(MediaStore.ACTION_PICK_IMAGES).apply {
-                type = "image/*"
-            }
+            Intent(MediaStore.ACTION_PICK_IMAGES).apply { type = "image/*" }
         } else {
             Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
@@ -212,17 +209,12 @@ class CalibrationActivity : Activity() {
             Toast.makeText(this, "Không đọc được ảnh đã chọn", Toast.LENGTH_SHORT).show()
             return
         }
-
-        // Lưu bản xem trước nhẹ vào cacheDir để mở lại Calibration vẫn còn ảnh nền
         try {
-            val cacheFile = backgroundCacheFile()
-            FileOutputStream(cacheFile).use { out ->
+            FileOutputStream(backgroundCacheFile()).use { out ->
                 decoded.compress(Bitmap.CompressFormat.JPEG, 82, out)
             }
         } catch (_: Throwable) {
-            // Không chặn nếu ghi cache thất bại
         }
-
         editorView.setBackgroundScreenshot(decoded, computeAspectWarning(decoded))
         Toast.makeText(this, "Đã nạp ảnh nền (${decoded.width}x${decoded.height})", Toast.LENGTH_SHORT).show()
     }
@@ -230,9 +222,7 @@ class CalibrationActivity : Activity() {
     private fun loadCachedBackgroundIfPresent() {
         val file = backgroundCacheFile()
         if (!file.exists()) return
-        val opts = BitmapFactory.Options().apply {
-            inPreferredConfig = Bitmap.Config.RGB_565
-        }
+        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
         val bmp = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return
         editorView.setBackgroundScreenshot(bmp, computeAspectWarning(bmp))
     }
@@ -246,25 +236,19 @@ class CalibrationActivity : Activity() {
 
     private fun decodeSampledRgb565(uri: Uri, maxEdge: Int): Bitmap? {
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, boundsOpts)
-        }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
         val rawW = boundsOpts.outWidth
         val rawH = boundsOpts.outHeight
         if (rawW <= 0 || rawH <= 0) return null
 
         var sample = 1
-        while (maxOf(rawW / sample, rawH / sample) > maxEdge) {
-            sample *= 2
-        }
+        while (maxOf(rawW / sample, rawH / sample) > maxEdge) sample *= 2
 
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.RGB_565
         }
-        return contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)
-        }
+        return contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
     }
 
     private fun computeAspectWarning(bmp: Bitmap): String? {
@@ -275,9 +259,7 @@ class CalibrationActivity : Activity() {
             minOf(bmp.width, bmp.height).coerceAtLeast(1).toFloat()
         return if (abs(viewRatio - imgRatio) > 0.08f) {
             "Lưu ý: tỷ lệ ảnh khác màn hình (${bmp.width}x${bmp.height})"
-        } else {
-            null
-        }
+        } else null
     }
 
     private fun backgroundCacheFile(): File = File(cacheDir, BG_CACHE_FILENAME)
@@ -290,30 +272,25 @@ class CalibrationActivity : Activity() {
         controller.hide(WindowInsetsCompat.Type.systemBars())
     }
 
-    private fun chipButton(text: String, bgHex: String = "#1E293B", onClick: () -> Unit): TextView {
-        return TextView(this).apply {
-            this.text = text
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            paint.isFakeBoldText = true
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = pillBg(bgHex, "#475569")
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginEnd = dp(5)
-            }
-            layoutParams = lp
-            setOnClickListener { onClick() }
-        }
+    private fun chipButton(text: String, bgHex: String = "#1E293B", onClick: () -> Unit): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(Color.WHITE)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        paint.isFakeBoldText = true
+        setPadding(dp(9), dp(6), dp(9), dp(6))
+        background = pillBg(bgHex, "#475569")
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { marginEnd = dp(5) }
+        setOnClickListener { onClick() }
     }
 
     private fun dividerView(): View = View(this).apply {
         setBackgroundColor(Color.parseColor("#475569"))
         layoutParams = LinearLayout.LayoutParams(dp(1), dp(20)).apply {
-            marginStart = dp(3)
-            marginEnd = dp(8)
+            marginStart = dp(2)
+            marginEnd = dp(7)
         }
     }
 
