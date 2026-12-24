@@ -1,14 +1,13 @@
 package com.tftcompanion.overlay.engine
 
-import com.tftcompanion.overlay.data.BoardMemberSpec
 import com.tftcompanion.overlay.data.ChampionInfo
 import com.tftcompanion.overlay.data.EmblemKind
 import com.tftcompanion.overlay.data.ItemCategory
 import com.tftcompanion.overlay.data.MatchInputState
 import com.tftcompanion.overlay.data.MetaCompSpec
-import com.tftcompanion.overlay.data.SelectedEmblem
 import com.tftcompanion.overlay.data.TftBundle
 import com.tftcompanion.overlay.data.UnlockGuideEntry
+import com.tftcompanion.overlay.data.UnlockMutexRules
 import com.tftcompanion.overlay.data.UnlockType
 
 enum class EmblemAuditStatus {
@@ -21,7 +20,7 @@ data class ResolvedUnit(
     val champion: ChampionInfo,
     val role: String,
     val priority: Int,
-    val ownedStars: Int, // 0 if not owned
+    val ownedStars: Int,
     val needsInstantUnlock: Boolean,
     val needsEarlyStack: Boolean,
     val swappedInForTraitId: String? = null
@@ -31,9 +30,10 @@ data class TraitStatus(
     val traitId: String,
     val nameVi: String,
     val isUnique: Boolean,
+    val countsByStarLevel: Boolean,
     val count: Int,
-    val activeBreakpoint: Int, // 0 if inactive
-    val nextBreakpoint: Int?   // null if maxed
+    val activeBreakpoint: Int,
+    val nextBreakpoint: Int?
 ) {
     val isActive: Boolean get() = activeBreakpoint > 0
 }
@@ -91,22 +91,27 @@ data class AuditResult(
     val skippedEmblemsCount: Int,
     val ownedItemHits: Int,
     val craftableItemHits: Int,
-    val forbiddenOwnedItemPenalties: Int
+    val forbiddenOwnedItemPenalties: Int,
+    val craftPlan: ComponentCraftPlan,
+    val smeechUnlockPlan: SmeechUnlockBoardPlan? = null,
+    val traitLadderPlan: TraitLadderPlan? = null,
+    val vladimirSoloTankVi: String? = null,
+    val guFengXayahHintVi: String? = null,
+    val hitmakerTipVi: String? = null
 )
 
 /**
- * Cổng Kiểm Toán Số Học 6 Lớp (100% deterministic, thuần Kotlin):
- * 1. Strict Unlock Whitelist
+ * Cổng Kiểm Toán Số Học 6 Lớp chuẩn TFT Challenger v3 (100% deterministic, thuần Kotlin):
+ * 1. Strict Unlock Whitelist + Khóa chéo Akali K/DA <-> Akali TD
  * 2. Endgame Purity (finalBoard vs temporaryHolders)
  * 3. Slot Check (Baron Nashor = 2 slot + Vương Miện +1 slot)
  * 4. Zero-Dead-Emblem Dynamic Swapper + tối ưu tướng cầm Ấn Rời
- * 5. Trait Math Verification (tính lại từ board cuối + tách Hệ Thường / Hệ Độc Nhất)
- * 6. Zero-Overlap Item Auditor (tự phát hiện CẤM/NÉ theo tướng, tộc & toàn đội)
+ * 5. Trait Math Verification (qua TraitCalculator, tính sao K/DA & tách Hệ Thường / Độc Nhất)
+ * 6. ComponentCraftSolver & Zero-Overlap Item Auditor + Dynamic Unlock Boards (Smeech/Vladimir/Trait Ladder)
  */
 object BoardAuditor {
 
     private val ROLE_ORDER = mapOf("TANK" to 0, "FIGHTER" to 1, "SUPPORT" to 2, "CARRY" to 3)
-
     private val BURN_ITEMS = setOf("DA_Morellonomicon", "DA_RedBuff", "DA_SunfireCape")
     private val ARMOR_SHRED_ITEMS = setOf("DA_LastWhisper", "DA_Evenshroud")
     private val MR_SHRED_ITEMS = setOf("DA_VoidStaff", "DA_IonicSpark")
@@ -119,50 +124,11 @@ object BoardAuditor {
         "DA_Trickshot19", "DA_Renegade19", "DA_DemonVision19", "DA_TrueDamage19"
     )
 
-    // Bảng công thức mảnh đồ tiêu chuẩn TFT
-    val COMPONENT_RECIPES: Map<String, Pair<String, String>> = mapOf(
-        "DA_Deathblade" to ("DA_Component_BFSword" to "DA_Component_BFSword"),
-        "DA_GiantSlayer" to ("DA_Component_BFSword" to "DA_Component_RecurveBow"),
-        "DA_HextechGunblade" to ("DA_Component_BFSword" to "DA_Component_NeedlesslyLargeRod"),
-        "DA_SpearOfShojin" to ("DA_Component_BFSword" to "DA_Component_TearOfTheGoddess"),
-        "DA_EdgeOfNight" to ("DA_Component_BFSword" to "DA_Component_ChainVest"),
-        "DA_Bloodthirster" to ("DA_Component_BFSword" to "DA_Component_NegatronCloak"),
-        "DA_SteraksGage" to ("DA_Component_BFSword" to "DA_Component_GiantsBelt"),
-        "DA_InfinityEdge" to ("DA_Component_BFSword" to "DA_Component_SparringGloves"),
-        "DA_GuinsoosRageblade" to ("DA_Component_RecurveBow" to "DA_Component_NeedlesslyLargeRod"),
-        "DA_RedBuff" to ("DA_Component_RecurveBow" to "DA_Component_RecurveBow"),
-        "DA_VoidStaff" to ("DA_Component_RecurveBow" to "DA_Component_TearOfTheGoddess"),
-        "DA_TitansResolve" to ("DA_Component_RecurveBow" to "DA_Component_ChainVest"),
-        "DA_KrakensFury" to ("DA_Component_RecurveBow" to "DA_Component_NegatronCloak"),
-        "DA_NashorsTooth" to ("DA_Component_RecurveBow" to "DA_Component_GiantsBelt"),
-        "DA_LastWhisper" to ("DA_Component_RecurveBow" to "DA_Component_SparringGloves"),
-        "DA_RabadonsDeathcap" to ("DA_Component_NeedlesslyLargeRod" to "DA_Component_NeedlesslyLargeRod"),
-        "DA_ArchangelsStaff" to ("DA_Component_NeedlesslyLargeRod" to "DA_Component_TearOfTheGoddess"),
-        "DA_Crownguard" to ("DA_Component_NeedlesslyLargeRod" to "DA_Component_ChainVest"),
-        "DA_IonicSpark" to ("DA_Component_NeedlesslyLargeRod" to "DA_Component_NegatronCloak"),
-        "DA_Morellonomicon" to ("DA_Component_NeedlesslyLargeRod" to "DA_Component_GiantsBelt"),
-        "DA_JeweledGauntlet" to ("DA_Component_NeedlesslyLargeRod" to "DA_Component_SparringGloves"),
-        "DA_BlueBuff" to ("DA_Component_TearOfTheGoddess" to "DA_Component_TearOfTheGoddess"),
-        "DA_ProtectorsVow" to ("DA_Component_TearOfTheGoddess" to "DA_Component_ChainVest"),
-        "DA_AdaptiveHelm" to ("DA_Component_TearOfTheGoddess" to "DA_Component_NegatronCloak"),
-        "DA_SpiritVisage" to ("DA_Component_TearOfTheGoddess" to "DA_Component_GiantsBelt"),
-        "DA_HandOfJustice" to ("DA_Component_TearOfTheGoddess" to "DA_Component_SparringGloves"),
-        "DA_BrambleVest" to ("DA_Component_ChainVest" to "DA_Component_ChainVest"),
-        "DA_GargoyleStoneplate" to ("DA_Component_ChainVest" to "DA_Component_NegatronCloak"),
-        "DA_SunfireCape" to ("DA_Component_ChainVest" to "DA_Component_GiantsBelt"),
-        "DA_SteadfastHeart" to ("DA_Component_ChainVest" to "DA_Component_SparringGloves"),
-        "DA_DragonsClaw" to ("DA_Component_NegatronCloak" to "DA_Component_NegatronCloak"),
-        "DA_Evenshroud" to ("DA_Component_NegatronCloak" to "DA_Component_GiantsBelt"),
-        "DA_Quicksilver" to ("DA_Component_NegatronCloak" to "DA_Component_SparringGloves"),
-        "DA_WarmogsArmor" to ("DA_Component_GiantsBelt" to "DA_Component_GiantsBelt"),
-        "DA_StrikersFlail" to ("DA_Component_GiantsBelt" to "DA_Component_SparringGloves"),
-        "DA_ThiefsGloves" to ("DA_Component_SparringGloves" to "DA_Component_SparringGloves")
-    )
-
     fun audit(
         comp: MetaCompSpec,
         input: MatchInputState,
-        bundle: TftBundle
+        bundle: TftBundle,
+        includeDynamicUnlockBoards: Boolean = false
     ): AuditResult {
         val sd = bundle.staticData
         val mb = bundle.metaBrain
@@ -170,7 +136,6 @@ object BoardAuditor {
         val traits = sd.traitsById
         val items = sd.itemsById
 
-        // Build mutable working board from comp.finalBoard
         val working = ArrayList<MutableSlot>()
         for (spec in comp.finalBoard) {
             val ch = champs[spec.apiName] ?: continue
@@ -184,20 +149,14 @@ object BoardAuditor {
             .groupBy { it.traitId }
             .mapValues { (_, list) -> list.sumOf { it.count } }
 
-        // Ensure extra slot is filled by best legal flex unit
         while (usedSlots(working) < targetSlots) {
-            val curCounts = computeTraitCounts(working, emblemCounts)
-            val bestFlex = pickBestFlexChampion(working, curCounts, emblemCounts, input, comp, bundle)
-                ?: break
-            working.add(
-                MutableSlot(
-                    bestFlex,
-                    guessRole(bestFlex),
-                    priority = 5,
-                    swappable = true,
-                    swappedInForTraitId = "EXTRA_SLOT"
-                )
+            val curSummary = TraitCalculator.calculate(
+                working.map { it.champ }, emblemCounts, sd,
+                starOverrides = input.ownedChamps, assumeKdaTwoStar = false, sonaExtraTraitId = input.sonaExtraTraitId
             )
+            val bestFlex = pickBestFlexChampion(working, curSummary.countsByTraitId, emblemCounts, input, comp, bundle)
+                ?: break
+            working.add(MutableSlot(bestFlex, guessRole(bestFlex), 5, true, "EXTRA_SLOT"))
         }
 
         // Layer 4: Zero-Dead-Emblem Dynamic Swapper
@@ -206,25 +165,19 @@ object BoardAuditor {
         val isEarlyStage21 = input.stage == "2-1"
 
         if (emblemCounts.isNotEmpty()) {
-            // Sort dead/awkward emblem traits so multi-emblem combos (e.g., Heartsteel + Juggernaut + Slayer)
-            // resolve cleanly in up to 4 passes without breaking already-fixed emblems.
             for (pass in 0 until 4) {
-                val curCounts = computeTraitCounts(working, emblemCounts)
+                val curSummary = TraitCalculator.calculate(
+                    working.map { it.champ }, emblemCounts, sd,
+                    starOverrides = input.ownedChamps, sonaExtraTraitId = input.sonaExtraTraitId
+                )
                 val broken = emblemCounts.keys.filter { tid ->
-                    isEmblemAwkward(tid, curCounts[tid] ?: 0, traits[tid]?.breakpoints.orEmpty())
+                    isEmblemAwkward(tid, curSummary.countsByTraitId[tid] ?: 0, traits[tid]?.breakpoints.orEmpty())
                 }
                 if (broken.isEmpty()) break
 
                 var improved = false
                 for (tid in broken) {
-                    val swap = findBestSwapForTrait(
-                        targetTraitId = tid,
-                        working = working,
-                        emblemCounts = emblemCounts,
-                        input = input,
-                        comp = comp,
-                        bundle = bundle
-                    )
+                    val swap = findBestSwapForTrait(tid, working, emblemCounts, input, comp, bundle)
                     if (swap != null) {
                         val oldUnit = working[swap.slotIndex].champ
                         val newUnit = swap.candidate
@@ -233,7 +186,7 @@ object BoardAuditor {
                             champ = newUnit,
                             role = working[swap.slotIndex].role,
                             priority = maxOf(6, newUnit.cost + 2),
-                            swappable = false, // lock newly swapped slot to prevent oscillation
+                            swappable = false,
                             swappedInForTraitId = tid
                         )
                         swappedTraits.add(tid)
@@ -248,8 +201,15 @@ object BoardAuditor {
             }
         }
 
-        // Layer 5: Recompute exact Trait Math from final board + emblems
-        val finalCounts = computeTraitCounts(working, emblemCounts)
+        // Layer 5: Exact Trait Math Verification via TraitCalculator
+        val traitSummary = TraitCalculator.calculate(
+            champions = working.map { it.champ },
+            emblemCounts = emblemCounts,
+            sd = sd,
+            starOverrides = input.ownedChamps,
+            sonaExtraTraitId = input.sonaExtraTraitId
+        )
+        val finalCounts = traitSummary.countsByTraitId
         val regularTraits = ArrayList<TraitStatus>()
         val uniqueTraits = ArrayList<TraitStatus>()
         for ((tid, count) in finalCounts) {
@@ -257,19 +217,8 @@ object BoardAuditor {
             val bps = tInfo.breakpoints.sorted()
             val activeBp = bps.lastOrNull { count >= it } ?: 0
             val nextBp = bps.firstOrNull { it > count }
-            val status = TraitStatus(
-                traitId = tid,
-                nameVi = tInfo.nameVi,
-                isUnique = tInfo.isUnique,
-                count = count,
-                activeBreakpoint = activeBp,
-                nextBreakpoint = nextBp
-            )
-            if (tInfo.isUnique) {
-                uniqueTraits.add(status)
-            } else {
-                regularTraits.add(status)
-            }
+            val status = TraitStatus(tid, tInfo.nameVi, tInfo.isUnique, tInfo.countsByStarLevel, count, activeBp, nextBp)
+            if (tInfo.isUnique) uniqueTraits.add(status) else regularTraits.add(status)
         }
         regularTraits.sortWith(
             compareByDescending<TraitStatus> { it.isActive }
@@ -279,7 +228,7 @@ object BoardAuditor {
         )
         uniqueTraits.sortBy { it.nameVi }
 
-        // Build per-emblem audit & optimal loose emblem holders
+        // Per-emblem audit & optimal loose emblem holders
         val emblemAudits = ArrayList<EmblemAuditEntry>()
         val looseAssignments = ArrayList<String>()
         var activeEmblems = 0
@@ -296,9 +245,7 @@ object BoardAuditor {
             val awkward = isEmblemAwkward(emb.traitId, total, bps)
 
             val holder = if (emb.kind == EmblemKind.LOOSE) {
-                pickOptimalEmblemHolder(emb.traitId, working, usedHolders)?.also {
-                    usedHolders.add(it.apiName)
-                }
+                pickOptimalEmblemHolder(emb.traitId, working, usedHolders)?.also { usedHolders.add(it.apiName) }
             } else null
 
             val status = when {
@@ -306,69 +253,58 @@ object BoardAuditor {
                 emb.traitId in swappedTraits -> EmblemAuditStatus.SWAPPED_TO_FIT
                 else -> EmblemAuditStatus.ACTIVE_OK
             }
-            if (status == EmblemAuditStatus.SKIPPED_WITH_REASON) {
-                skippedEmblems += emb.count
-            } else {
-                activeEmblems += emb.count
-            }
+            if (status == EmblemAuditStatus.SKIPPED_WITH_REASON) skippedEmblems += emb.count
+            else activeEmblems += emb.count
 
             val holderText = holder?.nameVi
             val kindLabel = if (emb.kind == EmblemKind.LOOSE) {
                 if (holderText != null) "Rời → lắp cho $holderText" else "Rời"
-            } else {
-                "Đá"
-            }
+            } else "Đá"
             if (emb.kind == EmblemKind.LOOSE && holderText != null) {
-                looseAssignments.add("Ấn $tName ×${emb.count} → lắp lên **$holderText**")
+                looseAssignments.add("Ấn $tName ×${emb.count} → lắp lên $holderText")
             }
 
             val reason = when (status) {
-                EmblemAuditStatus.ACTIVE_OK -> {
-                    if (emb.traitId == "DA_Heartsteel19" && activeBp >= 3) {
+                EmblemAuditStatus.ACTIVE_OK -> when {
+                    emb.traitId == "DA_Heartsteel19" && activeBp >= 3 ->
                         "✅ Ấn $tName [$kindLabel] — Kích $activeBp $tName ($total/$activeBp, +3% Chống Chịu/Ấn)"
-                    } else if (activeBp > 0) {
+                    activeBp > 0 ->
                         "✅ Ấn $tName [$kindLabel] — Kích $activeBp $tName ($total/$activeBp)"
-                    } else {
+                    else ->
                         "✅ Ấn $tName [$kindLabel] — Đang đóng góp mốc ($total/${nextBp ?: total})"
-                    }
                 }
                 EmblemAuditStatus.SWAPPED_TO_FIT -> {
                     val targetBp = if (activeBp > 0) activeBp else (nextBp ?: total)
-                    "🔧 Ấn $tName [$kindLabel] — Đã tự thay slot để kích $targetBp $tName ($total/$targetBp, 0 Ấn chết)"
+                    "🔧 Ấn $tName [$kindLabel] — Tự thay slot kích $targetBp $tName ($total/$targetBp, 0 Ấn chết)"
                 }
                 EmblemAuditStatus.SKIPPED_WITH_REASON -> {
                     val need = nextBp ?: bps.firstOrNull() ?: 2
-                    "⚠️ Chủ động bỏ Ấn $tName ($total/$need): thay thêm tướng $tName sẽ phá khung hệ lõi hoặc giảm lực chiến tổng của bài này."
+                    "⚠️ Chủ động bỏ Ấn $tName ($total/$need): thay thêm tướng sẽ phá khung hệ lõi hoặc giảm lực chiến tổng."
                 }
             }
-
             emblemAudits.add(
                 EmblemAuditEntry(
-                    traitId = emb.traitId,
-                    traitNameVi = tName,
-                    kind = emb.kind,
-                    count = emb.count,
-                    totalWithBoard = total,
-                    activeBreakpoint = activeBp,
-                    nextBreakpoint = nextBp,
-                    status = status,
-                    holderNameVi = holderText,
-                    swapNoteVi = if (status == EmblemAuditStatus.SWAPPED_TO_FIT) "Đã thay tướng tối ưu" else null,
-                    reasonVi = reason
+                    emb.traitId, tName, emb.kind, emb.count, total, activeBp, nextBp,
+                    status, holderText,
+                    if (status == EmblemAuditStatus.SWAPPED_TO_FIT) "Đã thay tướng tối ưu" else null,
+                    reason
                 )
             )
         }
 
-        // Layer 1: Strict Unlock Whitelist check on final working board
+        // Layer 1: Strict Unlock Whitelist + Akali cross-lock check
         val blockedUnlockNames = ArrayList<String>()
         val instantUnlockGuides = ArrayList<UnlockGuideEntry>()
         val resolvedUnits = working.map { slot ->
             val ch = slot.champ
-            val isUnlocked = ch.unlockType == UnlockType.OPEN || ch.apiName in input.unlockedChampIds
-            val needsEarly = ch.unlockType == UnlockType.EARLY_STACK && !isUnlocked
+            val excluded = UnlockMutexRules.isMutuallyExcluded(input.unlockedChampIds, ch.apiName)
+            val isUnlocked = (ch.unlockType == UnlockType.OPEN || ch.apiName in input.unlockedChampIds) && !excluded
+            val needsEarly = (ch.unlockType == UnlockType.EARLY_STACK && !isUnlocked) || excluded
             val needsInstant = ch.unlockType == UnlockType.INSTANT_1_ROUND && !isUnlocked
             if (needsEarly && !isEarlyStage21) {
                 blockedUnlockNames.add(ch.nameVi)
+            } else if (excluded) {
+                blockedUnlockNames.add("${ch.nameVi} (bị khóa chéo)")
             }
             if ((needsInstant || needsEarly) && !isUnlocked) {
                 mb.unlockGuideById[ch.apiName]?.let { instantUnlockGuides.add(it) }
@@ -388,7 +324,7 @@ object BoardAuditor {
                 .thenByDescending { it.champion.cost }
         )
 
-        // Layer 2: Endgame Purity — owned units NOT in finalBoard go ONLY to temporaryHolders
+        // Layer 2: Endgame Purity — owned units NOT in finalBoard go strictly to temporaryHolders
         val finalIds = resolvedUnits.map { it.champion.apiName }.toSet()
         val temporaryHolders = input.ownedChamps.entries
             .filter { (cid, stars) -> stars > 0 && cid !in finalIds && cid in champs }
@@ -403,17 +339,15 @@ object BoardAuditor {
             }
             .sortedBy { it.champion.cost }
 
-        // Layer 6: Zero-Overlap Item Auditor
+        // Layer 6: ComponentCraftSolver + Zero-Overlap Item Auditor
+        val craftPlan = ComponentCraftSolver.solve(comp, finalIds, input, bundle)
         val ownedComponents = HashMap<String, Int>()
         val ownedFullItems = HashSet<String>()
         for ((iid, cnt) in input.itemCounts) {
             if (cnt <= 0) continue
             val info = items[iid] ?: continue
-            if (info.category == ItemCategory.COMPONENT) {
-                ownedComponents[iid] = (ownedComponents[iid] ?: 0) + cnt
-            } else {
-                ownedFullItems.add(iid)
-            }
+            if (info.category == ItemCategory.COMPONENT) ownedComponents[iid] = (ownedComponents[iid] ?: 0) + cnt
+            else ownedFullItems.add(iid)
         }
 
         val unitItemPlans = ArrayList<UnitItemPlan>()
@@ -425,8 +359,6 @@ object BoardAuditor {
         val activeTraitCounts = regularTraits.associate { it.traitId to it.count }
         val activeTraitRules = mb.traitAntiOverlapRules.filter { (activeTraitCounts[it.traitId] ?: 0) >= it.minCount }
         val teamBurnSources = ArrayList<String>()
-        val teamArmorShred = ArrayList<String>()
-        val teamMrShred = ArrayList<String>()
 
         for (unit in resolvedUnits) {
             val ch = unit.champion
@@ -435,9 +367,10 @@ object BoardAuditor {
 
             if (recommendedIds.isNotEmpty()) {
                 val itemStates = recommendedIds.map { iid ->
-                    val nameVi = items[iid]?.nameVi ?: iid
+                    val info = items[iid]
+                    val nameVi = info?.nameVi ?: iid
                     val isOwned = iid in ownedFullItems
-                    val isCraftable = !isOwned && canCraft(iid, ownedComponents)
+                    val isCraftable = !isOwned && info != null && canCraftRecipe(info.recipe, ownedComponents)
                     if (isOwned) ownedItemHits++
                     if (isCraftable) craftableItemHits++
                     RecommendedItemState(iid, nameVi, isOwned, isCraftable)
@@ -452,48 +385,41 @@ object BoardAuditor {
                 for (bad in uRule.forbiddenItems) {
                     if (bad in ownedFullItems) {
                         val bName = items[bad]?.nameVi ?: bad
-                        forbiddenWarnings.add(
-                            "⛔ Đang cầm đồ trùng chỉ số ($bName) — KHÔNG lắp lên ${ch.nameVi}!"
-                        )
+                        forbiddenWarnings.add("⛔ Đang cầm đồ trùng chỉ số ($bName) — KHÔNG lắp lên ${ch.nameVi}!")
                         if (unit.role == "CARRY") forbiddenOwnedPenalties += 6
                     }
                 }
                 if ("BUILT_IN_BURN" in uRule.tags) teamBurnSources.add("${ch.nameVi} (nội tại)")
             }
-            if (ch.mana == 0 && uRule == null) {
-                // Keep generic zero-mana audit safe only for confirmed rules
-            }
-            recommendedIds.forEach { iid ->
-                val iName = items[iid]?.nameVi ?: iid
-                if (iid in BURN_ITEMS) teamBurnSources.add("$iName (${ch.nameVi})")
-                if (iid in ARMOR_SHRED_ITEMS) teamArmorShred.add("$iName (${ch.nameVi})")
-                if (iid in MR_SHRED_ITEMS) teamMrShred.add("$iName (${ch.nameVi})")
+            // Extra generic check for confirmed manaless units (0/0 mana)
+            if (ch.apiName in setOf("DA_Zeri19", "DA_DrMundo19", "DA_BaronNashor19")) {
+                if ("DA_BlueBuff" in ownedFullItems || "DA_SpearOfShojin" in ownedFullItems) {
+                    forbiddenWarnings.add("⛔ ${ch.nameVi} là tướng 0/0 Mana — CẤM lắp Bùa Xanh / Shojin!")
+                }
             }
         }
 
-        // Add active trait anti-overlap warnings
         for (tr in activeTraitRules) {
             val tName = traits[tr.traitId]?.nameVi ?: tr.traitId
             forbiddenWarnings.add("Tộc/Hệ $tName: ${tr.notesVi}")
             for (bad in tr.forbiddenItems) {
                 if (bad in ownedFullItems && resolvedUnits.any { it.role == "CARRY" }) {
                     val bName = items[bad]?.nameVi ?: bad
-                    forbiddenWarnings.add("⛔ Lưu ý: bạn đang có $bName (hạn chế dồn cho $tName).")
+                    forbiddenWarnings.add("⛔ Đang cầm $bName — hạn chế dồn cho $tName.")
                 }
             }
         }
 
-        // Team-wide duplicate Burn / Shred / Sunder audit from user's ticked items
         val ownedBurns = ownedFullItems.filter { it in BURN_ITEMS }
         if (ownedBurns.size >= 2) {
             val names = ownedBurns.joinToString(" + ") { items[it]?.nameVi ?: it }
-            forbiddenWarnings.add("⛔ Trùng hiệu ứng Thiêu Đốt: bạn đang cầm cả $names — không cần ghép thêm!")
+            forbiddenWarnings.add("⛔ Trùng Thiêu Đốt/Giảm hồi máu: đang cầm $names — không ghép thêm!")
         } else if (ownedBurns.isNotEmpty() && teamBurnSources.any { it.contains("nội tại") }) {
             val bNames = ownedBurns.joinToString(", ") { items[it]?.nameVi ?: it }
-            forbiddenWarnings.add("⛔ Đội đã có Thiêu Đốt nội tại (${teamBurnSources.first { it.contains("nội tại") }}) — NÉ $bNames!")
+            forbiddenWarnings.add("⛔ Đội có Thiêu Đốt nội tại (${teamBurnSources.first { it.contains("nội tại") }}) — CẤM chồng $bNames lên Đối Tác Tango!")
         }
         val ownedArmorShred = ownedFullItems.filter { it in ARMOR_SHRED_ITEMS }
-        if (ownedArmorShred.size >= 2 || (ownedArmorShred.isNotEmpty() && resolvedUnits.any { it.champion.apiName == "DA_Zeri19" && "DA_LastWhisper" in ownedArmorShred })) {
+        if (ownedArmorShred.size >= 2 || (ownedArmorShred.isNotEmpty() && "DA_Zeri19" in finalIds && "DA_LastWhisper" in ownedArmorShred)) {
             forbiddenWarnings.add("⛔ Trùng Trừ/Xuyên Giáp: Giáp Vai Nguyệt Thần & Cung Xanh không cộng dồn hiệu quả.")
         }
         val ownedMrShred = ownedFullItems.filter { it in MR_SHRED_ITEMS }
@@ -501,9 +427,36 @@ object BoardAuditor {
             forbiddenWarnings.add("⛔ Trùng Trừ/Xuyên Kháng Phép: Nỏ Sét & Trượng Hư Vô không nên dồn chung.")
         }
 
+        // Dynamic Concrete Unlock Boards & Hints (computed on-demand for top results so solver stays <25ms!)
+        val hasSmeechLocked = "DA_Smeech19" in finalIds && "DA_Smeech19" !in input.unlockedChampIds
+        val smeechPlan = if (includeDynamicUnlockBoards && hasSmeechLocked) {
+            MaxTraitBoardSolver.solveSmeechUnlockBoard(resolvedUnits.map { it.champion }, input, bundle)
+        } else null
+
+        val traitLadderPlan = if (includeDynamicUnlockBoards && (input.hasTraitLadder || comp.id == "trait_ladder_13_jazz")) {
+            MaxTraitBoardSolver.solveTraitLadderPlan(input, bundle)
+        } else null
+
+        val mainTankName = resolvedUnits.firstOrNull { it.role == "TANK" }?.champion?.nameVi
+        val vladTankHint = if ("DA_Vladimir19" in finalIds && "DA_Vladimir19" !in input.unlockedChampIds) {
+            "🩸 Mở Vladimir (Cấp 8): kéo hết tướng xuống hàng 3–4, để 1 mình ${mainTankName ?: "Tank chính"} đứng ở 2 hàng trên đúng 1 vòng giao tranh (khuyên làm vòng quái 4-7)."
+        } else null
+
+        val hasGuFengUnlock = resolvedUnits.any {
+            it.champion.apiName in setOf("DA_Wukong19", "DA_Janna19", "DA_LeeSin19") &&
+                it.champion.apiName !in input.unlockedChampIds
+        }
+        val guFengHint = if (hasGuFengUnlock) {
+            "🌬️ Nhắc mở Cổ Phong: PHẢI giữ Xayah trên sân (25k ST mở Wukong • 25g tiền lãi mở Janna • 40 ST người chơi mở Lee Sin)."
+        } else null
+
+        val hitmakerTip = if ((activeTraitCounts["DA_Hitmaker19"] ?: 0) >= 2) {
+            "🎯 Hitmaker Big Shot: Tướng Hitmaker cầm NHIỀU TRANG BỊ NHẤT nhận lượng SMCK thưởng lớn nhất — dồn đủ 3 món cho carry chính!"
+        } else null
+
         return AuditResult(
             finalBoard = resolvedUnits,
-            totalSlotsUsed = usedSlots(working),
+            totalSlotsUsed = traitSummary.totalSlotsUsed,
             targetSlots = targetSlots,
             regularTraits = regularTraits,
             uniqueTraits = uniqueTraits,
@@ -520,51 +473,28 @@ object BoardAuditor {
             skippedEmblemsCount = skippedEmblems,
             ownedItemHits = ownedItemHits,
             craftableItemHits = craftableItemHits,
-            forbiddenOwnedItemPenalties = forbiddenOwnedPenalties
+            forbiddenOwnedItemPenalties = forbiddenOwnedPenalties,
+            craftPlan = craftPlan,
+            smeechUnlockPlan = smeechPlan,
+            traitLadderPlan = traitLadderPlan,
+            vladimirSoloTankVi = vladTankHint,
+            guFengXayahHintVi = guFengHint,
+            hitmakerTipVi = hitmakerTip
         )
     }
 
     internal fun isEmblemAwkward(traitId: String, count: Int, breakpoints: List<Int>): Boolean {
-        if (count <= 0) return false
-        if (breakpoints.isEmpty()) return false
-        // Heartsteel: mốc 1 chưa có Bias, mốc 2 là 2/3 lửng lơ trước Bias đầu tiên!
-        if (traitId == "DA_Heartsteel19") {
-            return count == 2
-        }
-        val firstBp = breakpoints.first()
-        return count < firstBp
+        if (count <= 0 || breakpoints.isEmpty()) return false
+        if (traitId == "DA_Heartsteel19") return count == 2
+        return count < breakpoints.first()
     }
 
-    private fun computeTraitCounts(
-        working: List<MutableSlot>,
-        emblemCounts: Map<String, Int>
-    ): Map<String, Int> {
-        val counts = HashMap<String, Int>()
-        val uniqueChamps = HashSet<String>()
-        for (slot in working) {
-            if (!uniqueChamps.add(slot.champ.apiName)) continue
-            for (tid in slot.champ.traitIds) {
-                counts[tid] = (counts[tid] ?: 0) + 1
-            }
-        }
-        for ((tid, embCnt) in emblemCounts) {
-            if (embCnt > 0) {
-                counts[tid] = (counts[tid] ?: 0) + embCnt
-            }
-        }
-        return counts
-    }
+    private fun usedSlots(working: List<MutableSlot>): Int = working.sumOf { it.champ.slotSize }
 
-    private fun usedSlots(working: List<MutableSlot>): Int =
-        working.sumOf { it.champ.teamSize }
-
-    private fun canCraft(itemId: String, comps: Map<String, Int>): Boolean {
-        val recipe = COMPONENT_RECIPES[itemId] ?: return false
-        return if (recipe.first == recipe.second) {
-            (comps[recipe.first] ?: 0) >= 2
-        } else {
-            (comps[recipe.first] ?: 0) >= 1 && (comps[recipe.second] ?: 0) >= 1
-        }
+    private fun canCraftRecipe(recipe: List<String>, comps: Map<String, Int>): Boolean {
+        if (recipe.size != 2) return false
+        return if (recipe[0] == recipe[1]) (comps[recipe[0]] ?: 0) >= 2
+        else (comps[recipe[0]] ?: 0) >= 1 && (comps[recipe[1]] ?: 0) >= 1
     }
 
     private data class SwapOption(val slotIndex: Int, val candidate: ChampionInfo, val score: Double)
@@ -577,26 +507,25 @@ object BoardAuditor {
         comp: MetaCompSpec,
         bundle: TftBundle
     ): SwapOption? {
-        val traits = bundle.staticData.traitsById
+        val sd = bundle.staticData
+        val traits = sd.traitsById
         val mb = bundle.metaBrain
         val existingIds = working.map { it.champ.apiName }.toSet()
-        val beforeCounts = computeTraitCounts(working, emblemCounts)
+        val beforeCounts = TraitCalculator.calculate(working.map { it.champ }, emblemCounts, sd, starOverrides = input.ownedChamps).countsByTraitId
         val beforeAwkward = emblemCounts.keys.count {
             isEmblemAwkward(it, beforeCounts[it] ?: 0, traits[it]?.breakpoints.orEmpty())
         }
 
-        // Legal candidates possessing targetTraitId
-        val candidates = bundle.staticData.champions.filter { ch ->
-            ch.teamSize == 1 &&
+        val candidates = sd.champions.filter { ch ->
+            ch.slotSize == 1 &&
                 ch.apiName !in existingIds &&
                 targetTraitId in ch.traitIds &&
                 isLegalForSwap(ch, input, comp, mb.unlockGuideById[ch.apiName])
         }
         if (candidates.isEmpty()) return null
 
-        // Prefer swappable slots first, then lowest priority non-core slots
         val candidateSlots = working.indices
-            .filter { idx -> working[idx].champ.teamSize == 1 && working[idx].swappedInForTraitId == null }
+            .filter { idx -> working[idx].champ.slotSize == 1 && working[idx].swappedInForTraitId == null }
             .sortedWith(
                 compareByDescending<Int> { working[it].swappable }
                     .thenBy { working[it].priority }
@@ -606,55 +535,42 @@ object BoardAuditor {
         var best: SwapOption? = null
         for (slotIdx in candidateSlots) {
             val oldSlot = working[slotIdx]
-            // Avoid stripping a 10-priority core carry unless desperate
             if (!oldSlot.swappable && oldSlot.priority >= 10) continue
 
             for (cand in candidates) {
                 val sim = working.toMutableList()
                 sim[slotIdx] = MutableSlot(cand, oldSlot.role, oldSlot.priority, false, targetTraitId)
-                val afterCounts = computeTraitCounts(sim, emblemCounts)
+                val afterCounts = TraitCalculator.calculate(sim.map { it.champ }, emblemCounts, sd, starOverrides = input.ownedChamps).countsByTraitId
                 val afterAwkward = emblemCounts.keys.count {
                     isEmblemAwkward(it, afterCounts[it] ?: 0, traits[it]?.breakpoints.orEmpty())
                 }
                 if (afterAwkward >= beforeAwkward) continue
 
-                // Score swap quality: avoid breaking core traits, reward synergies & high-cost quality
                 var score = (beforeAwkward - afterAwkward) * 40.0 + cand.cost * 3.5
                 if (oldSlot.swappable) score += 12.0
                 if (cand.apiName in input.ownedChamps) score += 10.0 + (input.ownedChamps[cand.apiName] ?: 0) * 3.0
                 if (cand.unlockType == UnlockType.OPEN) score += 4.0
 
-                // Count newly activated / upgraded traits vs lost core traits
                 for (tid in cand.traitIds) {
                     if (tid == targetTraitId) continue
                     val bps = traits[tid]?.breakpoints.orEmpty().sorted()
-                    val newCnt = afterCounts[tid] ?: 0
-                    val oldCnt = beforeCounts[tid] ?: 0
-                    val newBp = bps.lastOrNull { newCnt >= it } ?: 0
-                    val oldBp = bps.lastOrNull { oldCnt >= it } ?: 0
-                    if (newBp > oldBp) score += 11.0
-                    else if (tid in comp.coreTraits) score += 4.0
+                    val newBp = bps.lastOrNull { (afterCounts[tid] ?: 0) >= it } ?: 0
+                    val oldBp = bps.lastOrNull { (beforeCounts[tid] ?: 0) >= it } ?: 0
+                    if (newBp > oldBp) score += 11.0 else if (tid in comp.coreTraits) score += 4.0
                 }
                 for (tid in oldSlot.champ.traitIds) {
                     if (tid in comp.coreTraits) {
                         val bps = traits[tid]?.breakpoints.orEmpty().sorted()
-                        val newCnt = afterCounts[tid] ?: 0
-                        val oldCnt = beforeCounts[tid] ?: 0
-                        val newBp = bps.lastOrNull { newCnt >= it } ?: 0
-                        val oldBp = bps.lastOrNull { oldCnt >= it } ?: 0
+                        val newBp = bps.lastOrNull { (afterCounts[tid] ?: 0) >= it } ?: 0
+                        val oldBp = bps.lastOrNull { (beforeCounts[tid] ?: 0) >= it } ?: 0
                         if (newBp < oldBp) score -= 18.0
                     }
                 }
                 if (comp.targetLevel <= 6 && cand.cost > 4) score -= 25.0
                 if (comp.targetLevel == 7 && cand.cost >= 7) score -= 20.0
-                if (best == null || score > best.score) {
-                    best = SwapOption(slotIdx, cand, score)
-                }
+                if (best == null || score > best.score) best = SwapOption(slotIdx, cand, score)
             }
-            if (best != null && oldSlot.swappable) {
-                // Early exit once we find a clean swap on a swappable slot
-                return best
-            }
+            if (best != null && oldSlot.swappable) return best
         }
         return best
     }
@@ -671,7 +587,7 @@ object BoardAuditor {
         val existingIds = working.map { it.champ.apiName }.toSet()
         return bundle.staticData.champions
             .filter { ch ->
-                ch.teamSize == 1 &&
+                ch.slotSize == 1 &&
                     ch.apiName !in existingIds &&
                     isLegalForSwap(ch, input, comp, bundle.metaBrain.unlockGuideById[ch.apiName])
             }
@@ -695,11 +611,11 @@ object BoardAuditor {
         comp: MetaCompSpec,
         guide: UnlockGuideEntry?
     ): Boolean {
+        if (UnlockMutexRules.isMutuallyExcluded(input.unlockedChampIds, ch.apiName)) return false
         if (ch.unlockType == UnlockType.OPEN) return true
         if (ch.apiName in input.unlockedChampIds) return true
         if (ch.unlockType == UnlockType.EARLY_STACK) return false
-        val minLv = guide?.minLevel ?: 7
-        return comp.targetLevel >= minLv
+        return comp.targetLevel >= (guide?.minLevel ?: 7)
     }
 
     private fun pickOptimalEmblemHolder(
@@ -707,8 +623,7 @@ object BoardAuditor {
         working: List<MutableSlot>,
         alreadyUsed: Set<String>
     ): ChampionInfo? {
-        val candidates = working.map { it.champ }
-            .filter { traitId !in it.traitIds }
+        val candidates = working.map { it.champ }.filter { traitId !in it.traitIds }
         if (candidates.isEmpty()) return null
         val prefersTank = traitId in TANK_EMBLEM_TRAITS
         val prefersOffense = traitId in OFFENSIVE_EMBLEM_TRAITS

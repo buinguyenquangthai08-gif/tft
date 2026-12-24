@@ -10,10 +10,17 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
-MIN_EXPECTED_COMPS = 25
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import meta_tables_19_2b as mt19  # noqa: E402
+
+MIN_EXPECTED_COMPS = 28
 
 
 def u(api_name: str, role: str, priority: int, swappable: bool = False) -> dict[str, Any]:
@@ -37,6 +44,54 @@ def _guides(s2: str, s3: str, s4: str, s5: str, low_hp: str) -> dict[str, str]:
 
 def build_comps() -> list[dict[str, Any]]:
     return [
+        # --- TRAIT LADDER / 13-TRAIT JAZZ ---
+        {
+            "id": "trait_ladder_13_jazz",
+            "nameVi": "Thứ Hạng Tộc Hệ (13–14 Hệ · Jazz Smeech)",
+            "playstyle": "FAST_9",
+            "tier": "S+",
+            "avgPlacement": 3.38,
+            "top1Rate": 28.0,
+            "targetLevel": 9,
+            "level8Board": [
+                "DA_Leona19", "DA_Neeko19", "DA_Lucian19", "DA_Ziggs19",
+                "DA_Mel19", "DA_Alune19", "DA_Jax19", "DA_Vi19"
+            ],
+            "finalBoard": [
+                u("DA_Leona19", "TANK", 10, False),
+                u("DA_Vi19", "TANK", 9, False),
+                u("DA_Jax19", "FIGHTER", 9, False),
+                u("DA_Alune19", "SUPPORT", 10, False),
+                u("DA_Neeko19", "SUPPORT", 9, False),
+                u("DA_Lucian19", "SUPPORT", 9, False),
+                u("DA_Mel19", "SUPPORT", 9, False),
+                u("DA_Tristana19", "CARRY", 9, True),
+                u("DA_Ziggs19", "CARRY", 10, False),
+            ],
+            "coreTraits": ["DA_Jazz19", "DA_Heartsteel19", "DA_RnB19", "DA_Prodigy19", "DA_Manager19"],
+            "emblemSynergies": {
+                "DA_Jazz19": 32, "DA_Juggernaut19": 28, "DA_Hitmaker19": 26,
+                "DA_GlitterBomb19": 26, "DA_Frontman19": 20, "DA_Mosher19": 18
+            },
+            "preferredAugmentTags": ["TRAIT_LADDER", "EMBLEM", "ECON", "LEVEL_UP"],
+            "coreItemsByUnit": {
+                "DA_Ziggs19": ["DA_SpearOfShojin", "DA_JeweledGauntlet", "DA_RabadonsDeathcap"],
+                "DA_Leona19": ["DA_WarmogsArmor", "DA_GargoyleStoneplate", "DA_Evenshroud"],
+                "DA_Lucian19": ["DA_Morellonomicon", "DA_VoidStaff", "DA_BlueBuff"],
+            },
+            "positioningTips": [
+                "KHÔNG dừng ở mốc 10–12 hệ (đã xóa quà từ bản 19.1!). Cày thẳng 9 → 13/14 hệ lấy Găng Ánh Sáng + Máy Sao Chép.",
+                "Đẩy Cấp 10 kẹp Smeech (giữ nguyên 14 hệ thường có cả Jazz + Smeech) hoặc xoay sang Exodia 5g sau khi nổ hũ 13.",
+                "Ưu tiên nâng 2★ Neeko/Leona để kích K/DA bằng tổng cấp sao (3 sao) chỉ với 2 tướng."
+            ],
+            "stageGuides": _guides(
+                "Nhận Ấn từ Thứ Hạng Tộc Hệ; bật nhanh các mốc 2→6 hệ giá rẻ (Lucian, Neeko, Lillia, Ziggs, Ezreal) ăn vàng & mảnh đồ.",
+                "Lên 7 kẹp đúng 9 hệ thường (0 tướng khóa!) ăn ngay 2 tướng 5g + 10g + Rương Trang Bị May Mắn. Nếu chỉ có 1 Ấn, kẹp Sett·Kayn·Ezreal·K'Sante mở Alune!",
+                "Lên 9 hoàn thiện bàn lấy quà 13/14 hệ (Alune · Leona · Neeko · Lucian · Ziggs · Mel · Jax · Vi + Tristana/Annie).",
+                "Sau khi nổ quà 13/14, đẩy Cấp 10 thả Smeech hoặc xoay hẳn sang Exodia 5g (Zeri · Vladimir · Rell · Smeech).",
+                "Máu <35? Chốt nổ quà mốc 9 hệ lấy tài nguyên rồi xoay ngay sang khung Jazz/Frontman/Zeri giữ Top 4!"
+            ),
+        },
         # --- FAST 9 / EXODIA ---
         {
             "id": "nine_at_the_disco",
@@ -1999,6 +2054,21 @@ def build_augment_ratings() -> list[dict[str, Any]]:
         ar("DA_Renekton19_HeroAugment", "A", 86, 72, 42, ["REROLL", "TRAIT:DA_OceanSong19"], "Lifeguard on Duty Reroll Cấp 6."),
         ar("DA_Olaf19_HeroAugment", "B", 82, 65, 35, ["REROLL", "TRAIT:DA_Pentakill19"], "Axe Crescendo Reroll Cấp 5."),
         ar("DA_Sett19_HeroAugment", "B", 82, 65, 35, ["REROLL", "TRAIT:DA_Heartsteel19"], "Punch Line Reroll Cấp 5."),
+        # Special Rule-Changing & Prismatic Tour Augments
+        ar("DA_TraitLadder", "S+", 95, 86, 55, ["TRAIT_LADDER", "EMBLEM", "ECON"], "Lõi đổi luật leo mốc 2→9→13/14 hệ (lưu ý 10–12 KHÔNG có quà!). Cấp 1 Ấn + mở Alune phá tường Cấp 9."),
+        ar("DA_DoubleTrouble", "S", 90, 82, 60, ["DOUBLE_TROUBLE", "REROLL"], "Triển khai 2 bản sao cùng tướng nhận +30% SMCK/SMPT/Giáp/MR — siêu hợp Slow Roll."),
+        ar("DA_CapitalGainsI", "S", 88, 60, 30, ["ECON", "LEVEL_UP"], "Tăng Vốn: nhân đôi lợi tức tích trữ ở vòng 3-3 để đẩy thẳng Fast 8/9."),
+        ar("DA_CapitalGainsII", "S+", 92, 64, 30, ["ECON", "LEVEL_UP"], "Tăng Vốn II: nhận 125% lợi tức tích trữ ở 3-3 — bứt tốc cực mạnh lên Cấp 9."),
+        ar("DA_DuplicatorDeal", "A", 86, 84, 78, ["NO_3_STAR", "ECON", "LEVEL_UP"], "Ưu Đãi Nhân Bản: +3 Máy Sao Chép Tướng nhưng CẤM lên 3★ → bỏ hẳn Reroll, đánh thẳng Fast 8/9!"),
+        ar("DA_19_HeartsteelPrismaticTour", "S+", 92, 84, 52, ["PRISMATIC_TOUR", "TRAIT:DA_Heartsteel19"], "Nhiệm vụ Kim Cương Heartsteel (125k STVL / 75k STP / 130k Chống chịu / 32k Hồi máu)."),
+        ar("DA_19_HeartsteelPrismaticTourPlus", "S", 88, 86, 58, ["PRISMATIC_TOUR", "TRAIT:DA_Heartsteel19"], "Bản+ tặng thêm 3 mảnh đồ giúp dễ hoàn thành cả 4 thanh nhiệm vụ 7 Heartsteel."),
+        ar("DA_19_IonicSparkPrismaticTour", "S", 88, 82, 50, ["PRISMATIC_TOUR", "TRAIT:DA_IonicSpark19"], "Nhiệm vụ 10 chữ ký 2★ ô fansign → triển khai 10 Ionic Spark."),
+        ar("DA_19_IonicSparkPrismaticTourPlus", "S", 86, 84, 56, ["PRISMATIC_TOUR", "TRAIT:DA_IonicSpark19"], "Bản+ tặng thêm 2 mảnh + 10 vàng tăng tốc lên cấp 9/10."),
+        ar("DA_19_KDAPrismaticTour", "S+", 94, 86, 58, ["PRISMATIC_TOUR", "TRAIT:DA_KDA19"], "Mục tiêu 21 cấp sao K/DA — hoàn tất thăng cấp tướng K/DA lên 4★ mỗi 2.5s!"),
+        ar("DA_19_KDAPrismaticTourPlus", "S", 90, 88, 62, ["PRISMATIC_TOUR", "TRAIT:DA_KDA19"], "Bản+ tặng thêm 8 lượt roll miễn phí cực hợp cày 21 sao."),
+        ar("DA_19_PentakillPrismaticTour", "S", 90, 82, 54, ["PRISMATIC_TOUR", "TRAIT:DA_Pentakill19"], "7 Pentakill Lightbringer → 55 hạ gục + Cấp 10."),
+        ar("DA_19_PentakillPrismaticTourPlus", "S", 88, 84, 58, ["PRISMATIC_TOUR", "TRAIT:DA_Pentakill19"], "Bản+ tăng nhịp trang bị & kinh tế cho Pentakill 7."),
+        ar("DA_19_TrueDamagePrismaticTour", "S", 90, 84, 52, ["PRISMATIC_TOUR", "TRAIT:DA_TrueDamage19"], "Hoàn thành chuỗi 7 vòng W/L ngẫu nhiên (LWLWWLW / LWWLWWL / WLLWLWW / WLWLWLW)."),
     ]
 
 
@@ -2147,6 +2217,14 @@ def validate_meta_brain(brain: dict[str, Any], static_data: dict[str, Any]) -> N
                 raise ValueError(f"traitAntiOverlapRules sai item: {it_id}")
 
 
+    # Roll odds validation (every level 1..11 sums to 100%)
+    odds_by_lv = brain.get("rollOddsTable", {}).get("oddsByLevel", {})
+    for lv in range(1, 12):
+        row = odds_by_lv.get(str(lv))
+        if not row or len(row) != 5 or sum(row) != 100:
+            raise ValueError(f"rollOddsTable level {lv} phải có đúng 5 mốc tổng=100, thực tế={row}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build & validate tft_meta_brain.json")
     parser.add_argument("--static", default="data/tft_static.min.json")
@@ -2156,7 +2234,7 @@ def main() -> int:
 
     static_data = json.loads(Path(args.static).read_text(encoding="utf-8"))
     brain = {
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "patch": static_data["patch"],
         "setNumber": static_data["setNumber"],
         "updatedAt": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -2165,6 +2243,11 @@ def main() -> int:
         "augmentRatings": build_augment_ratings(),
         "unitAntiOverlapRules": build_unit_anti_overlap_rules(),
         "traitAntiOverlapRules": build_trait_anti_overlap_rules(),
+        "openEncounters": mt19.build_open_encounters(),
+        "traitLadderTable": mt19.build_trait_ladder_table(),
+        "prismaticTourQuests": mt19.build_prismatic_tour_quests(),
+        "cashoutTables": mt19.build_cashout_tables(),
+        "rollOddsTable": mt19.build_roll_odds_table(),
     }
 
     validate_meta_brain(brain, static_data)
@@ -2183,7 +2266,7 @@ def main() -> int:
     print(
         f"OK: {out_path} ({size/1024:.1f} KB) | {len(brain['comps'])} comps | "
         f"{len(brain['unlockGuide'])} unlock guides | {len(brain['augmentRatings'])} augment ratings | "
-        f"{len(brain['unitAntiOverlapRules'])} unit rules"
+        f"{len(brain['openEncounters'])} encounters | {len(brain['prismaticTourQuests'])} prismatic quests"
     )
     return 0
 

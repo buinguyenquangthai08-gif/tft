@@ -70,9 +70,27 @@ enum class HpStatus(val labelVi: String) {
     LOW("Thấp <35 (Cứu Top 4)")
 }
 
+enum class StreakType(val labelVi: String) {
+    NONE("Đánh Đều"),
+    WIN("Chuỗi Thắng"),
+    LOSS("Chuỗi Thua")
+}
+
+enum class GoldBucket(val labelVi: String) {
+    LOW_LT20("<20g"),
+    MID_20_50("20–50g"),
+    HIGH_GT50(">50g")
+}
+
 enum class EmblemKind(val shortVi: String, val labelVi: String) {
     DUMMY("Đá", "Ấn Người Đá / Hình Nhân"),
     LOOSE("Rời", "Ấn Rời (Lắp Tướng)")
+}
+
+enum class TraitLadderBranch(val shortVi: String, val titleVi: String) {
+    BRANCH_A_9_PIVOT("Nhánh A", "Leo 9 Tộc/Hệ + Mở Smeech → Xoay Exodia"),
+    BRANCH_B_13_JAZZ_SMEECH("Nhánh B", "Cày 13–14 Tộc/Hệ + Đánh Thẳng Jazz Smeech"),
+    BRANCH_C_CASHOUT_13_PIVOT("Nhánh C", "Nổ Hũ 13 Tộc/Hệ (Găng AS + Sao Chép) → Xoay 5g")
 }
 
 data class TraitInfo(
@@ -80,7 +98,8 @@ data class TraitInfo(
     val nameVi: String,
     val nameEn: String,
     val breakpoints: List<Int>,
-    val isUnique: Boolean
+    val isUnique: Boolean,
+    val countsByStarLevel: Boolean = false
 )
 
 data class EmblemInfo(
@@ -102,13 +121,16 @@ data class ChampionInfo(
     val traitsVi: List<String>,
     val mana: Int,
     val unlockType: UnlockType
-)
+) {
+    val slotSize: Int get() = teamSize
+}
 
 data class ItemInfo(
     val apiName: String,
     val nameVi: String,
     val nameEn: String,
-    val category: ItemCategory
+    val category: ItemCategory,
+    val recipe: List<String> = emptyList()
 )
 
 data class AugmentInfo(
@@ -137,6 +159,7 @@ data class StaticDataset(
     val emblemsByTraitId: Map<String, EmblemInfo> by lazy { emblems.associateBy { it.traitId } }
     val augmentsById: Map<String, AugmentInfo> by lazy { augments.associateBy { it.apiName } }
     val unlockables: List<ChampionInfo> by lazy { champions.filter { it.unlockType != UnlockType.OPEN } }
+    val regularTraits: List<TraitInfo> by lazy { traits.filter { !it.isUnique } }
 }
 
 data class BoardMemberSpec(
@@ -204,6 +227,40 @@ data class TraitAntiOverlapRule(
     val notesVi: String
 )
 
+data class OpenEncounterInfo(
+    val id: String,
+    val labelVi: String,
+    val hintVi: String,
+    val tags: List<String>
+)
+
+data class TraitLadderStep(
+    val traits: Int,
+    val rewardVi: String,
+    val isEmpty: Boolean
+)
+
+data class PrismaticTourQuestInfo(
+    val augmentPrefix: String,
+    val traitId: String,
+    val nameVi: String,
+    val requirementsVi: String,
+    val tipVi: String
+)
+
+data class CashoutTableInfo(
+    val id: String,
+    val titleVi: String,
+    val summaryVi: String,
+    val rows: List<String>
+)
+
+data class RollOddsTableData(
+    val bagSizes: Map<Int, Int>,
+    val champsPerCost: Map<Int, Int>,
+    val oddsByLevel: Map<Int, List<Int>>
+)
+
 data class MetaBrainDataset(
     val patch: String,
     val setNumber: Int,
@@ -212,11 +269,17 @@ data class MetaBrainDataset(
     val unlockGuide: List<UnlockGuideEntry>,
     val augmentRatings: List<AugmentRatingEntry>,
     val unitAntiOverlapRules: List<UnitAntiOverlapRule>,
-    val traitAntiOverlapRules: List<TraitAntiOverlapRule>
+    val traitAntiOverlapRules: List<TraitAntiOverlapRule>,
+    val openEncounters: List<OpenEncounterInfo> = emptyList(),
+    val traitLadderTable: List<TraitLadderStep> = emptyList(),
+    val prismaticTourQuests: List<PrismaticTourQuestInfo> = emptyList(),
+    val cashoutTables: List<CashoutTableInfo> = emptyList(),
+    val rollOddsTable: RollOddsTableData = RollOddsTableData(emptyMap(), emptyMap(), emptyMap())
 ) {
     val unlockGuideById: Map<String, UnlockGuideEntry> by lazy { unlockGuide.associateBy { it.apiName } }
     val augmentRatingsById: Map<String, AugmentRatingEntry> by lazy { augmentRatings.associateBy { it.apiName } }
     val unitRulesById: Map<String, UnitAntiOverlapRule> by lazy { unitAntiOverlapRules.associateBy { it.apiName } }
+    val encountersById: Map<String, OpenEncounterInfo> by lazy { openEncounters.associateBy { it.id } }
 }
 
 data class TftBundle(
@@ -230,18 +293,105 @@ data class SelectedEmblem(
     val count: Int = 1
 )
 
+/**
+ * Luật loại trừ chéo Set 19: Mở Akali K/DA khóa vĩnh viễn Akali True Damage (và ngược lại).
+ */
+object UnlockMutexRules {
+    const val AKALI_KDA = "DA_AkaliKDA19"
+    const val AKALI_TD = "DA_Akali_TrueDamage19"
+
+    fun toggleUnlocked(current: Set<String>, targetId: String): Set<String> {
+        val next = current.toMutableSet()
+        if (!next.add(targetId)) {
+            next.remove(targetId)
+        } else {
+            if (targetId == AKALI_KDA) next.remove(AKALI_TD)
+            if (targetId == AKALI_TD) next.remove(AKALI_KDA)
+        }
+        return next
+    }
+
+    fun isMutuallyExcluded(unlocked: Set<String>, champId: String): Boolean =
+        (champId == AKALI_KDA && AKALI_TD in unlocked) ||
+            (champId == AKALI_TD && AKALI_KDA in unlocked)
+}
+
 data class MatchInputState(
     val stage: String = "2-1",
     val level: Int = 4,
     val hpStatus: HpStatus = HpStatus.HEALTHY,
+    val streak: StreakType = StreakType.NONE,
+    val goldBucket: GoldBucket = GoldBucket.MID_20_50,
     val extraSlot: Boolean = false,
     val econRich: Boolean = false,
+    val encounterId: String = "normal",
+    val traitLadderBranch: TraitLadderBranch? = null,
+    val sonaExtraTraitId: String? = null,
     val emblems: List<SelectedEmblem> = emptyList(),
-    val augmentIds: List<String> = emptyList(),
+    val augmentIds: List<String> = emptyList(), // up to 4 owned augments
     val unlockedChampIds: Set<String> = emptySet(),
-    val ownedChamps: Map<String, Int> = emptyMap(), // apiName -> stars (1..3)
-    val itemCounts: Map<String, Int> = emptyMap()   // apiName -> count (1..2)
-)
+    val ownedChamps: Map<String, Int> = emptyMap(), // apiName -> stars (1..3), UNLIMITED
+    val itemCounts: Map<String, Int> = emptyMap()   // apiName -> count (1..9), UNLIMITED
+) {
+    val hasTraitLadder: Boolean get() = "DA_TraitLadder" in augmentIds
+    val hasNo3Star: Boolean get() = "DA_DuplicatorDeal" in augmentIds
+    val activePrismaticTourId: String?
+        get() = augmentIds.firstOrNull { it.contains("PrismaticTour") }
+
+    /** Helper to add +1 emblem with zero cap */
+    fun addEmblem(traitId: String, kind: EmblemKind): MatchInputState {
+        val list = emblems.toMutableList()
+        val idx = list.indexOfFirst { it.traitId == traitId && it.kind == kind }
+        if (idx >= 0) {
+            list[idx] = list[idx].copy(count = list[idx].count + 1)
+        } else {
+            list.add(SelectedEmblem(traitId, kind, 1))
+        }
+        return copy(emblems = list)
+    }
+
+    /** Decrement emblem by 1 (remove if reaches 0) */
+    fun decrementEmblem(traitId: String, kind: EmblemKind): MatchInputState {
+        val list = emblems.toMutableList()
+        val idx = list.indexOfFirst { it.traitId == traitId && it.kind == kind }
+        if (idx >= 0) {
+            val cur = list[idx]
+            if (cur.count <= 1) list.removeAt(idx) else list[idx] = cur.copy(count = cur.count - 1)
+        }
+        return copy(emblems = list)
+    }
+
+    /** Add +1 item (max 9 copies per item, NO total cap!) */
+    fun addItem(itemId: String): MatchInputState {
+        val next = itemCounts.toMutableMap()
+        next[itemId] = ((next[itemId] ?: 0) + 1).coerceAtMost(9)
+        return copy(itemCounts = next)
+    }
+
+    /** Decrement item by 1 (remove if reaches 0) */
+    fun decrementItem(itemId: String): MatchInputState {
+        val next = itemCounts.toMutableMap()
+        val cur = next[itemId] ?: 0
+        if (cur <= 1) next.remove(itemId) else next[itemId] = cur - 1
+        return copy(itemCounts = next)
+    }
+
+    /** Increment champion star level: 0 -> 1 -> 2 -> 3 (stays at 3★, NEVER auto-deletes!) */
+    fun upgradeChamp(champId: String): MatchInputState {
+        val next = ownedChamps.toMutableMap()
+        val cur = next[champId] ?: 0
+        next[champId] = (cur + 1).coerceIn(1, 3)
+        return copy(ownedChamps = next)
+    }
+
+    /** Decrement champion star level: 3 -> 2 -> 1 -> removed */
+    fun downgradeChamp(champId: String): MatchInputState {
+        val next = ownedChamps.toMutableMap()
+        val cur = next[champId] ?: 0
+        if (cur <= 1) next.remove(champId) else next[champId] = cur - 1
+        return copy(ownedChamps = next)
+    }
+}
 
 object TftJsonParser {
     fun parseStatic(raw: String): StaticDataset {
@@ -253,7 +403,8 @@ object TftJsonParser {
                 nameVi = MiniJson.asString(m["nameVi"]),
                 nameEn = MiniJson.asString(m["nameEn"]),
                 breakpoints = MiniJson.asList(m["breakpoints"]).map { MiniJson.asInt(it) },
-                isUnique = MiniJson.asBoolean(m["isUnique"])
+                isUnique = MiniJson.asBoolean(m["isUnique"]),
+                countsByStarLevel = MiniJson.asBoolean(m["countsByStarLevel"])
             )
         }
         val emblems = MiniJson.asList(root["emblems"]).map { el ->
@@ -269,12 +420,13 @@ object TftJsonParser {
         }
         val champions = MiniJson.asList(root["champions"]).map { el ->
             val m = MiniJson.asMap(el)
+            val sz = MiniJson.asInt(m["slotSize"], MiniJson.asInt(m["teamSize"], 1))
             ChampionInfo(
                 apiName = MiniJson.asString(m["apiName"]),
                 nameVi = MiniJson.asString(m["nameVi"]),
                 nameEn = MiniJson.asString(m["nameEn"]),
                 cost = MiniJson.asInt(m["cost"], 1),
-                teamSize = MiniJson.asInt(m["teamSize"], 1),
+                teamSize = sz,
                 traitIds = MiniJson.asList(m["traitIds"]).map { MiniJson.asString(it) },
                 traitsVi = MiniJson.asList(m["traitsVi"]).map { MiniJson.asString(it) },
                 mana = MiniJson.asInt(m["mana"], 0),
@@ -287,7 +439,8 @@ object TftJsonParser {
                 apiName = MiniJson.asString(m["apiName"]),
                 nameVi = MiniJson.asString(m["nameVi"]),
                 nameEn = MiniJson.asString(m["nameEn"]),
-                category = ItemCategory.fromRaw(MiniJson.asString(m["category"], "CRAFTED"))
+                category = ItemCategory.fromRaw(MiniJson.asString(m["category"], "CRAFTED")),
+                recipe = MiniJson.asList(m["recipe"]).map { MiniJson.asString(it) }
             )
         }
         val augments = MiniJson.asList(root["augments"]).map { el ->
@@ -396,6 +549,49 @@ object TftJsonParser {
                 notesVi = MiniJson.asString(m["notesVi"])
             )
         }
+        val encounters = MiniJson.asList(root["openEncounters"]).map { el ->
+            val m = MiniJson.asMap(el)
+            OpenEncounterInfo(
+                id = MiniJson.asString(m["id"]),
+                labelVi = MiniJson.asString(m["labelVi"]),
+                hintVi = MiniJson.asString(m["hintVi"]),
+                tags = MiniJson.asList(m["tags"]).map { MiniJson.asString(it) }
+            )
+        }
+        val ladderTable = MiniJson.asList(root["traitLadderTable"]).map { el ->
+            val m = MiniJson.asMap(el)
+            TraitLadderStep(
+                traits = MiniJson.asInt(m["traits"]),
+                rewardVi = MiniJson.asString(m["rewardVi"]),
+                isEmpty = MiniJson.asBoolean(m["isEmpty"])
+            )
+        }
+        val quests = MiniJson.asList(root["prismaticTourQuests"]).map { el ->
+            val m = MiniJson.asMap(el)
+            PrismaticTourQuestInfo(
+                augmentPrefix = MiniJson.asString(m["augmentPrefix"]),
+                traitId = MiniJson.asString(m["traitId"]),
+                nameVi = MiniJson.asString(m["nameVi"]),
+                requirementsVi = MiniJson.asString(m["requirementsVi"]),
+                tipVi = MiniJson.asString(m["tipVi"])
+            )
+        }
+        val cashouts = MiniJson.asList(root["cashoutTables"]).map { el ->
+            val m = MiniJson.asMap(el)
+            CashoutTableInfo(
+                id = MiniJson.asString(m["id"]),
+                titleVi = MiniJson.asString(m["titleVi"]),
+                summaryVi = MiniJson.asString(m["summaryVi"]),
+                rows = MiniJson.asList(m["rows"]).map { MiniJson.asString(it) }
+            )
+        }
+        val roMap = MiniJson.asMap(root["rollOddsTable"])
+        val bagSizes = MiniJson.asMap(roMap["bagSizes"]).entries.associate { (k, v) -> k.toInt() to MiniJson.asInt(v) }
+        val perCost = MiniJson.asMap(roMap["champsPerCost"]).entries.associate { (k, v) -> k.toInt() to MiniJson.asInt(v) }
+        val oddsByLv = MiniJson.asMap(roMap["oddsByLevel"]).entries.associate { (k, v) ->
+            k.toInt() to MiniJson.asList(v).map { MiniJson.asInt(it) }
+        }
+
         return MetaBrainDataset(
             patch = MiniJson.asString(root["patch"], "19.2b"),
             setNumber = MiniJson.asInt(root["setNumber"], 19),
@@ -404,7 +600,12 @@ object TftJsonParser {
             unlockGuide = unlockGuide,
             augmentRatings = augmentRatings,
             unitAntiOverlapRules = unitRules,
-            traitAntiOverlapRules = traitRules
+            traitAntiOverlapRules = traitRules,
+            openEncounters = encounters,
+            traitLadderTable = ladderTable,
+            prismaticTourQuests = quests,
+            cashoutTables = cashouts,
+            rollOddsTable = RollOddsTableData(bagSizes, perCost, oddsByLv)
         )
     }
 }

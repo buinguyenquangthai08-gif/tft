@@ -6,14 +6,14 @@ Chiến lược đa nguồn tự động (không hardcode số mùa để tự c
    `tft-item.json`, `tft-trait.json`, `tft-augments.json` bản `vi_VN` + `en_US`).
 2. So sánh/fallback với CommunityDragon (`/latest/cdragon/tft/vi_vn.json` + `en_us.json`,
    quét toàn bộ `setData` lấy `mutator` chuẩn `^TFTSet(\\d+)$` có số mùa lớn nhất).
-3. Luôn chọn nguồn có `setNumber` cao nhất và xuất `data/tft_static.min.json` (< 250 KB):
-   - `schemaVersion`, `patch`, `setNumber`, `setName`, `updatedAt`
-   - `traits`: id, nameVi, nameEn, breakpoints, isUnique
-   - `emblems`: 100% Ấn của mùa hiện tại (`apiName`, `nameVi`, `nameEn`, `traitId`, `traitNameVi`, `traitNameEn`)
-   - `champions`: toàn bộ tướng (94) kèm cost, teamSize, traitIds, traitsVi, mana, unlockType
-   - `unlockableChampions`: danh sách 32 tướng mở khóa để tương thích & hiển thị nhanh
-   - `items`: COMPONENT, CRAFTED, ARTIFACT, RADIANT
-   - `augments`: toàn bộ Lõi nâng cấp (tier, descShort, tags)
+3. Xuất `data/tft_static.min.json` (< 320 KB, giữ FULL mô tả Lõi không cắt cụt `...`):
+   - `schemaVersion` (3), `patch`, `setNumber`, `setName`, `updatedAt`
+   - `traits`: id, nameVi, nameEn, breakpoints, isUnique, countsByStarLevel
+   - `emblems`: 100% Ấn của mùa hiện tại
+   - `champions`: toàn bộ tướng (94) kèm cost, teamSize/slotSize, traitIds, traitsVi, mana, unlockType
+   - `unlockableChampions`: danh sách 32 tướng mở khóa
+   - `items`: COMPONENT, CRAFTED (kèm `recipe` 2 mảnh), ARTIFACT, RADIANT
+   - `augments`: toàn bộ Lõi nâng cấp (tier, descFull KHÔNG cắt cụt, tags)
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import set19_metadata as s19  # noqa: E402
 
-USER_AGENT = "TFTCompanionDataBot/3.0 (+https://github.com/buinguyenquangthai08-gif/tft)"
+USER_AGENT = "TFTCompanionDataBot/3.1 (+https://github.com/buinguyenquangthai08-gif/tft)"
 
 DDRAGON_VERSIONS_URL = "https://ddragon.leagueoflegends.com/api/versions.json"
 DDRAGON_CDN_BASE = "https://ddragon.leagueoflegends.com/cdn"
@@ -43,7 +43,7 @@ CDRAGON_META_URL = f"{CDRAGON_BASE}/content-metadata.json"
 CDRAGON_VI_URL = f"{CDRAGON_BASE}/cdragon/tft/vi_vn.json"
 CDRAGON_EN_URL = f"{CDRAGON_BASE}/cdragon/tft/en_us.json"
 
-MAX_STATIC_BYTES = 250 * 1024
+MAX_STATIC_BYTES = 320 * 1024
 MIN_SUPPORTED_SET = 19
 MIN_EXPECTED_EMBLEMS = 15
 
@@ -69,14 +69,8 @@ def http_get_json(url: str, timeout: int = 30, retries: int = 2) -> Any:
 def _clean(value: Any) -> str:
     if not isinstance(value, str):
         return ""
-    stripped = HTML_TAG_RE.sub("", value)
+    stripped = HTML_TAG_RE.sub("", value).replace("\xa0", " ")
     return " ".join(stripped.split()).strip()
-
-
-def _truncate(value: str, limit: int = 88) -> str:
-    if len(value) <= limit:
-        return value
-    return value[: limit - 1].rstrip(" ,.;") + "…"
 
 
 def _strip_emblem_prefix(name_vi: str, name_en: str) -> tuple[str, str]:
@@ -173,13 +167,13 @@ def _infer_augment_tags(api_name: str, name_en: str, desc_vi: str, traits_by_id:
     low_id = api_name.lower()
     low_desc = desc_vi.lower()
 
-    if any(k in low_id or k in low_desc for k in ("gold", "vàng", "xp", "lãi", "kinh nghiệm", "interest", "hedge", "epoch", "spoon", "levelup")):
+    if any(k in low_id or k in low_desc for k in ("gold", "vàng", "xp", "lãi", "kinh nghiệm", "interest", "hedge", "epoch", "spoon", "levelup", "capital")):
         tags.add("ECON")
     if any(k in low_id or k in low_en for k in ("levelup", "upward", "patient", "clearmind", "cluttered", "epoch", "birthday", "spoon", "invested")):
         tags.add("LEVEL_UP")
-    if any(k in low_id or k in low_desc for k in ("reroll", "đổi cửa hàng", "trade", "ticket", "pandorasbench", "buildabud", "worth")):
+    if any(k in low_id or k in low_desc for k in ("reroll", "đổi cửa hàng", "trade", "ticket", "pandorasbench", "buildabud", "worth", "doubletrouble")):
         tags.add("REROLL")
-    if any(k in low_id or k in low_desc for k in ("ấn ", "emblem", "crown", "circlet", "crest")):
+    if any(k in low_id or k in low_desc for k in ("ấn ", "emblem", "crown", "circlet", "crest", "traitladder", "traittree")):
         tags.add("EMBLEM")
     if any(k in low_id or k in low_desc for k in ("trang bị", "mảnh", "component", "item", "forge", "grabbag", "artifact", "tạo tác", "radiant", "ánh sáng")):
         tags.add("ITEMS")
@@ -187,10 +181,17 @@ def _infer_augment_tags(api_name: str, name_en: str, desc_vi: str, traits_by_id:
         tags.add("COMBAT")
     if "fourcing" in low_id or "ép bốn" in low_desc:
         tags.add("FOURCING")
+    if "traitladder" in low_id:
+        tags.add("TRAIT_LADDER")
+    if "prismatictour" in low_id:
+        tags.add("PRISMATIC_TOUR")
+    if "duplicatordeal" in low_id:
+        tags.add("NO_3_STAR")
+    if "doubletrouble" in low_id:
+        tags.add("DOUBLE_TROUBLE")
     if "crown" in low_id or "circlet" in low_id or "prismatictour" in low_id:
         tags.add("TRAIT")
 
-    # Match trait names
     for tid, tinfo in traits_by_id.items():
         if tinfo.get("isUnique"):
             continue
@@ -209,9 +210,7 @@ def _resolve_trait_id(api_name: str, trait_en: str, traits_by_en: dict[str, str]
     if api_name in s19.EMBLEM_TRAIT_MAP:
         return s19.EMBLEM_TRAIT_MAP[api_name]
     key = trait_en.lower().strip()
-    if key in traits_by_en:
-        return traits_by_en[key]
-    return ""
+    return traits_by_en.get(key, "")
 
 
 def build_from_ddragon(
@@ -230,7 +229,6 @@ def build_from_ddragon(
     set_number = _extract_set_number_from_ids(all_ids)
     patch_str = f"{s19.PATCH_LABEL} (DD {version})" if set_number == 19 else f"DD {version}"
 
-    # Traits
     traits: list[dict[str, Any]] = []
     traits_by_id: dict[str, dict[str, Any]] = {}
     traits_by_en: dict[str, str] = {}
@@ -238,18 +236,19 @@ def build_from_ddragon(
         name_vi = _clean(tr_vi[tid].get("name")) or tid
         name_en = _clean(tr_en.get(tid, {}).get("name")) or name_vi
         breakpoints, is_unique = s19.TRAIT_META.get(tid, ([2, 4], "UniqueTrait" in tid))
+        counts_by_star = tid in s19.STAR_LEVEL_TRAITS
         row = {
             "id": tid,
             "nameVi": name_vi,
             "nameEn": name_en,
             "breakpoints": breakpoints,
             "isUnique": is_unique,
+            "countsByStarLevel": counts_by_star,
         }
         traits.append(row)
         traits_by_id[tid] = row
         traits_by_en[name_en.lower()] = tid
 
-    # Emblems
     emblems: list[dict[str, Any]] = []
     seen_emblem_names: set[str] = set()
     for api_name in sorted(it_vi.keys()):
@@ -278,7 +277,6 @@ def build_from_ddragon(
         })
     emblems.sort(key=lambda e: e["nameVi"].lower())
 
-    # Champions (all costs 1..7)
     champions: list[dict[str, Any]] = []
     unlockable_champions: list[dict[str, Any]] = []
     for api_name in sorted(ch_vi.keys()):
@@ -308,6 +306,7 @@ def build_from_ddragon(
             "nameEn": name_en,
             "cost": cost,
             "teamSize": team_size,
+            "slotSize": team_size,
             "traitIds": trait_ids,
             "traitsVi": traits_vi,
             "mana": mana,
@@ -324,7 +323,6 @@ def build_from_ddragon(
                 "traitsVi": traits_vi,
             })
 
-    # For pure synthetic tests without unlock overrides
     if set_number == 19 and not unlockable_champions:
         unlockable_champions = [
             {
@@ -342,7 +340,6 @@ def build_from_ddragon(
     champions.sort(key=lambda c: (c["cost"], c["nameVi"].lower()))
     unlockable_champions.sort(key=lambda c: (c["cost"], c["nameVi"].lower()))
 
-    # Items
     items: list[dict[str, Any]] = []
     for api_name in sorted(it_vi.keys()):
         category = _categorize_item(api_name)
@@ -352,16 +349,18 @@ def build_from_ddragon(
         name_en = _clean(it_en.get(api_name, {}).get("name")) or name_vi
         if not name_vi:
             continue
-        items.append({
+        entry: dict[str, Any] = {
             "apiName": api_name,
             "nameVi": name_vi,
             "nameEn": name_en,
             "category": category,
-        })
+        }
+        if api_name in s19.COMPONENT_RECIPES:
+            entry["recipe"] = list(s19.COMPONENT_RECIPES[api_name])
+        items.append(entry)
     cat_order = {"COMPONENT": 0, "CRAFTED": 1, "ARTIFACT": 2, "RADIANT": 3}
     items.sort(key=lambda i: (cat_order.get(i["category"], 9), i["nameVi"].lower()))
 
-    # Augments
     augments: list[dict[str, Any]] = []
     au_vi = au_vi or {}
     au_en = au_en or {}
@@ -370,6 +369,7 @@ def build_from_ddragon(
         name_en = _clean(au_en.get(api_name, {}).get("name")) or name_vi
         if not name_vi:
             continue
+        # Giữ FULL mô tả tiếng Việt — TUYỆT ĐỐI KHÔNG cắt cụt bằng '...'
         desc_vi = _clean(au_vi[api_name].get("description"))
         tier = _infer_augment_tier(api_name, name_en)
         tags = _infer_augment_tags(api_name, name_en, desc_vi, traits_by_id)
@@ -378,14 +378,14 @@ def build_from_ddragon(
             "nameVi": name_vi,
             "nameEn": name_en,
             "tier": tier,
-            "descShort": _truncate(desc_vi, 88),
+            "descShort": desc_vi,
             "tags": tags,
         })
     augments.sort(key=lambda a: (a["tier"], a["nameVi"].lower()))
 
     set_name = s19.SET_NAME_FALLBACK if set_number == 19 else f"Set {set_number}"
     return {
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "patch": patch_str,
         "setNumber": set_number,
         "setName": set_name,
@@ -416,27 +416,12 @@ def build_from_cdragon(vi_raw: dict[str, Any], en_raw: dict[str, Any], patch_hin
     _, en_set = _select_latest_set(en_raw.get("setData", []))
     vi_items = {it.get("apiName"): it for it in vi_raw.get("items", []) if isinstance(it, dict)}
     en_items = {it.get("apiName"): it for it in en_raw.get("items", []) if isinstance(it, dict)}
-
-    ch_vi, ch_en = {}, {}
-    tr_vi, tr_en = {}, {}
-    for ch in vi_set.get("champions", []):
-        if ch.get("apiName"):
-            ch_vi[ch["apiName"]] = ch
-    for ch in en_set.get("champions", []):
-        if ch.get("apiName"):
-            ch_en[ch["apiName"]] = ch
-    for tr in vi_set.get("traits", []):
-        if tr.get("apiName"):
-            tr_vi[tr["apiName"]] = tr
-    for tr in en_set.get("traits", []):
-        if tr.get("apiName"):
-            tr_en[tr["apiName"]] = tr
-
-    it_vi, it_en = {}, {}
-    for k, v in vi_items.items():
-        if k:
-            it_vi[k] = v
-            it_en[k] = en_items.get(k, v)
+    ch_vi = {ch["apiName"]: ch for ch in vi_set.get("champions", []) if ch.get("apiName")}
+    ch_en = {ch["apiName"]: ch for ch in en_set.get("champions", []) if ch.get("apiName")}
+    tr_vi = {tr["apiName"]: tr for tr in vi_set.get("traits", []) if tr.get("apiName")}
+    tr_en = {tr["apiName"]: tr for tr in en_set.get("traits", []) if tr.get("apiName")}
+    it_vi = {k: v for k, v in vi_items.items() if k}
+    it_en = {k: en_items.get(k, v) for k, v in it_vi.items()}
     return build_from_ddragon(patch_hint or f"{set_number}.x", ch_vi, ch_en, it_vi, it_en, tr_vi, tr_en)
 
 
@@ -467,7 +452,6 @@ def _load_local_dd_bundle(dd_dir: Path) -> dict[str, Any]:
 def fetch_latest_static() -> dict[str, Any]:
     best: dict[str, Any] | None = None
     errors: list[str] = []
-
     try:
         versions = http_get_json(DDRAGON_VERSIONS_URL)
         latest_ver = versions[0]
@@ -485,7 +469,6 @@ def fetch_latest_static() -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         errors.append(f"DataDragon: {exc}")
 
-    # So sánh với CommunityDragon nếu CDragon có mùa cao hơn (VD Set 20+)
     try:
         meta = http_get_json(CDRAGON_META_URL, timeout=15)
         patch_hint = _clean(meta.get("version", ""))
@@ -504,9 +487,9 @@ def fetch_latest_static() -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build compact Set 19+ static JSON")
-    parser.add_argument("--out", default="data/tft_static.min.json", help="Output path")
-    parser.add_argument("--copy-asset", default="", help="Optional path to copy inside Android assets")
-    parser.add_argument("--from-tmp-dd", default="", help="Optional local folder with dd_tft-*.json")
+    parser.add_argument("--out", default="data/tft_static.min.json")
+    parser.add_argument("--copy-asset", default="")
+    parser.add_argument("--from-tmp-dd", default="")
     args = parser.parse_args()
 
     payload = _load_local_dd_bundle(Path(args.from_tmp_dd)) if args.from_tmp_dd else fetch_latest_static()
@@ -530,7 +513,7 @@ def main() -> int:
         f"OK: {out_path} ({size/1024:.1f} KB) | Set {payload['setNumber']} ({payload['patch']}) | "
         f"{len(payload['traits'])} traits | {len(payload['emblems'])} emblems | "
         f"{len(payload['champions'])} champs ({len(payload['unlockableChampions'])} unlockables) | "
-        f"{len(payload['items'])} items | {len(payload['augments'])} augments"
+        f"{len(payload['items'])} items | {len(payload['augments'])} augments (FULL desc)"
     )
     return 0
 
