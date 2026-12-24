@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""Rút gọn dữ liệu CommunityDragon TFT (vi_vn.json + en_us.json) và tính sẵn chữ ký icon.
+"""Đồng bộ dữ liệu tĩnh TFT mùa mới nhất (Set 19+) thành 1 file siêu gọn data/tft_static.min.json.
 
-Đầu ra:
-1. data/tft_static.min.json (< 500 KB): tướng, tộc/hệ, mảnh đồ, Ấn, đồ ghép, Lõi nâng cấp (VI + EN).
-2. data/icon_signatures.json: 64-bit dHash + 16-bin Color Histogram (center-crop bỏ viền 12%)
-   cho Mảnh đồ, Ấn và Icon 2D Tướng (tileIcon) để app quét Kho Đồ & Bảng Sát Thương siêu nhẹ.
+Chiến lược đa nguồn tự động (không hardcode số mùa để tự chạy sang Mùa 20, 21...):
+1. Đọc Riot Data Dragon TFT Unreal mới nhất (`/api/versions.json` -> `tft-champion.json`,
+   `tft-item.json`, `tft-trait.json` bản `vi_VN` + `en_US`).
+2. So sánh/fallback với CommunityDragon (`/latest/cdragon/tft/vi_vn.json` + `en_us.json`,
+   quét toàn bộ `setData` lấy `mutator` chuẩn `^TFTSet(\\d+)$` có số mùa lớn nhất).
+3. Luôn chọn nguồn có `setNumber` cao nhất và xuất đúng 4 nhóm thông tin gọn (< 250 KB):
+   - `patch`, `setNumber`, `setName`
+   - `emblems`: 100% Ấn của mùa hiện tại (`apiName`, `nameVi`, `nameEn`, `traitNameVi`, `traitNameEn`)
+   - `unlockableChampions`: toàn bộ tướng 2–7 vàng để tick nhanh tướng mở khóa
+   - `updatedAt`: thời điểm đồng bộ UTC
 """
 
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
 import datetime as dt
-import io
 import json
 import re
 import sys
@@ -21,449 +25,336 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
+USER_AGENT = "TFTCompanionDataBot/2.0 (+https://github.com/buinguyenquangthai08-gif/tft)"
 
+DDRAGON_VERSIONS_URL = "https://ddragon.leagueoflegends.com/api/versions.json"
+DDRAGON_CDN_BASE = "https://ddragon.leagueoflegends.com/cdn"
 CDRAGON_BASE = "https://raw.communitydragon.org/latest"
-METADATA_URL = f"{CDRAGON_BASE}/content-metadata.json"
-VI_JSON_URL = f"{CDRAGON_BASE}/cdragon/tft/vi_vn.json"
-EN_JSON_URL = f"{CDRAGON_BASE}/cdragon/tft/en_us.json"
-GAME_ASSET_BASE = f"{CDRAGON_BASE}/game/"
-USER_AGENT = "TFTCompanionDataBot/1.0 (+https://github.com/buinguyenquangthai08-gif/tft)"
+CDRAGON_META_URL = f"{CDRAGON_BASE}/content-metadata.json"
+CDRAGON_VI_URL = f"{CDRAGON_BASE}/cdragon/tft/vi_vn.json"
+CDRAGON_EN_URL = f"{CDRAGON_BASE}/cdragon/tft/en_us.json"
 
-CORE_COMPONENT_SUFFIXES = (
-    "BFSword",
-    "ChainVest",
-    "GiantsBelt",
-    "NeedlesslyLargeRod",
-    "NegatronCloak",
-    "RecurveBow",
-    "SparringGloves",
-    "TearOfTheGoddess",
-    "Spatula",
-    "FryingPan",
-)
+MAX_STATIC_BYTES = 250 * 1024
+MIN_SUPPORTED_SET = 19
+MIN_EXPECTED_EMBLEMS = 15
 
+# Trích số mùa từ mã item/champ (VD: DA_19_Ahri, DA_Arcanist19_Emblem, TFT19_Ahri, TFTSet20)
+ID_SET_NUMBER_RE = re.compile(r"(?:^DA_(\d{2})_|^DA_[A-Za-z_]+?(\d{2})(?:_|$)|^TFT(\d{2})_)")
 STANDARD_SET_MUTATOR_RE = re.compile(r"^TFTSet(\d+)$")
-MAX_STATIC_BYTES = 500 * 1024
-CENTER_CROP_MARGIN = 0.12
-HIST_HUE_BINS = 12
-HIST_LUMA_BINS = 4
-HIST_TOTAL_BINS = HIST_HUE_BINS + HIST_LUMA_BINS
 
 
-def http_get_bytes(url: str, timeout: int = 30, retries: int = 2) -> bytes:
+def http_get_json(url: str, timeout: int = 30, retries: int = 2) -> Any:
     last_err: Exception | None = None
     for attempt in range(retries + 1):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return resp.read()
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                return json.loads(resp.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
             last_err = exc
             if attempt >= retries:
                 break
-    raise RuntimeError(f"GET thất bại sau {retries + 1} lần cho {url}: {last_err}")
+    raise RuntimeError(f"GET JSON thất bại sau {retries + 1} lần cho {url}: {last_err}")
 
 
-def fetch_patch_version() -> str:
-    try:
-        raw = json.loads(http_get_bytes(METADATA_URL, timeout=15).decode("utf-8"))
-        version = str(raw.get("version", "")).strip()
-        if version:
-            # VD: "16.24.8469498+branch.releases-16-24.content.release" -> "16.24"
-            m = re.match(r"^(\d+\.\d+)", version)
-            return m.group(1) if m else version
-    except Exception as exc:
-        print(f"[WARN] Không lấy được content-metadata.json: {exc}", file=sys.stderr)
-    return "unknown"
-
-
-def select_active_set(vi_data: dict[str, Any], en_data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Tự động chọn mùa chuẩn cao nhất trong setData (match ^TFTSet<N>$), không hardcode."""
-    candidates: list[tuple[int, dict[str, Any]]] = []
-    for sd in vi_data.get("setData", []):
-        mutator = str(sd.get("mutator", ""))
-        m = STANDARD_SET_MUTATOR_RE.match(mutator)
-        if m and sd.get("champions"):
-            candidates.append((int(m.group(1)), sd))
-
-    if not candidates:
-        raise ValueError("Không tìm thấy setData chuẩn khớp ^TFTSet(\\d+)$ trong vi_vn.json")
-
-    candidates.sort(key=lambda pair: pair[0], reverse=True)
-    _, vi_set = candidates[0]
-    chosen_mutator = str(vi_set.get("mutator"))
-
-    en_set = next(
-        (sd for sd in en_data.get("setData", []) if str(sd.get("mutator")) == chosen_mutator),
-        None,
-    )
-    if en_set is None:
-        # Fallback theo số mùa nếu mutator EN lệch tên
-        target_num = vi_set.get("number")
-        en_set = next(
-            (
-                sd for sd in en_data.get("setData", [])
-                if sd.get("number") == target_num and STANDARD_SET_MUTATOR_RE.match(str(sd.get("mutator", "")))
-            ),
-            vi_set,
-        )
-    return vi_set, en_set
-
-
-def icon_url_from_tex(raw_path: str | None) -> str | None:
-    if not raw_path or not isinstance(raw_path, str):
-        return None
-    p = raw_path.strip()
-    if not p or p.startswith("{"):
-        return None
-    p = p.lower()
-    if p.endswith(".tex") or p.endswith(".dds"):
-        p = p.rsplit(".", 1)[0] + ".png"
-    return GAME_ASSET_BASE + p.lstrip("/")
-
-
-def compute_dhash_and_histogram(img: Image.Image, crop_margin: float = CENTER_CROP_MARGIN) -> tuple[str, list[int]]:
-    """Tính 64-bit dHash (16 hex chars) + 16-bin Color Histogram (12 hue + 4 luma, tổng=255 mỗi phần).
-
-    - Dán lên nền tối (15,23,42) trước khi tính để đồng nhất kênh alpha.
-    - Center-crop bỏ viền [crop_margin] mỗi cạnh (mặc định 12%) để tránh nhiễu viền vàng/bạc/khung vật phẩm.
-    """
-    rgba = img.convert("RGBA")
-    bg = Image.new("RGBA", rgba.size, (15, 23, 42, 255))
-    composed = Image.alpha_composite(bg, rgba).convert("RGB")
-
-    w, h = composed.size
-    mx = int(w * crop_margin)
-    my = int(h * crop_margin)
-    if w - 2 * mx >= 8 and h - 2 * my >= 8:
-        composed = composed.crop((mx, my, w - mx, h - my))
-
-    # 1. 64-bit dHash (resize 9x8 grayscale)
-    gray = composed.convert("L").resize((9, 8), Image.Resampling.BILINEAR)
-    px = list(gray.get_flattened_data() if hasattr(gray, "get_flattened_data") else gray.getdata())
-    bits = 0
-    for row in range(8):
-        base = row * 9
-        for col in range(8):
-            bits = (bits << 1) | (1 if px[base + col] > px[base + col + 1] else 0)
-    dhash_hex = f"{bits:016x}"
-
-    # 2. 16-bin Color Histogram (12 Hue bins weighted by saturation + 4 Luma bins)
-    small = composed.resize((32, 32), Image.Resampling.BILINEAR)
-    hsv = small.convert("HSV")
-    hsv_px = list(hsv.get_flattened_data() if hasattr(hsv, "get_flattened_data") else hsv.getdata())
-    hue_counts = [0.0] * HIST_HUE_BINS
-    luma_counts = [0.0] * HIST_LUMA_BINS
-    total_px = float(len(hsv_px)) or 1.0
-
-    for h_val, s_val, v_val in hsv_px:
-        if s_val >= 35 and v_val >= 30:
-            hb = min(HIST_HUE_BINS - 1, int(h_val * HIST_HUE_BINS / 256))
-            hue_counts[hb] += 1.0
-        lb = min(HIST_LUMA_BINS - 1, int(v_val * HIST_LUMA_BINS / 256))
-        luma_counts[lb] += 1.0
-
-    hue_norm = [int(round(c * 255.0 / total_px)) for c in hue_counts]
-    luma_norm = [int(round(c * 255.0 / total_px)) for c in luma_counts]
-    return dhash_hex, hue_norm + luma_norm
-
-
-def _index_items(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {
-        str(it["apiName"]): it
-        for it in data.get("items", [])
-        if isinstance(it, dict) and it.get("apiName")
-    }
-
-
-def _clean_name(val: Any) -> str:
-    if not isinstance(val, str):
+def _clean(value: Any) -> str:
+    if not isinstance(value, str):
         return ""
-    return " ".join(val.split()).strip()
+    return " ".join(value.split()).strip()
 
 
-def _select_components(vi_items: dict[str, dict[str, Any]], set_item_ids: set[str]) -> list[str]:
-    """Ưu tiên DA_Component_* (Set 18+ Unreal pipeline) nếu có, fallback TFT_Item_*."""
-    da_prefix = [f"DA_Component_{s}" for s in CORE_COMPONENT_SUFFIXES if f"DA_Component_{s}" in vi_items]
-    if len(da_prefix) >= 8:
-        return da_prefix
-    classic = [
-        f"TFT_Item_{s}"
-        for s in CORE_COMPONENT_SUFFIXES
-        if f"TFT_Item_{s}" in vi_items and (not set_item_ids or f"TFT_Item_{s}" in set_item_ids)
-    ]
-    return classic
+def _strip_emblem_prefix(name_vi: str, name_en: str) -> tuple[str, str]:
+    trait_vi = re.sub(r"^Ấn\s+", "", name_vi, flags=re.IGNORECASE).strip() or name_vi
+    trait_en = re.sub(r"\s+Emblem$", "", name_en, flags=re.IGNORECASE).strip() or name_en
+    return trait_vi, trait_en
 
 
-def _is_clean_emblem(api_name: str, item: dict[str, Any]) -> bool:
+def _extract_set_number_from_ids(ids: list[str]) -> int:
+    counts: dict[int, int] = {}
+    for raw_id in ids:
+        m = ID_SET_NUMBER_RE.match(raw_id)
+        if not m:
+            continue
+        num_str = next((g for g in m.groups() if g), None)
+        if num_str:
+            num = int(num_str)
+            if 10 <= num <= 99:
+                counts[num] = counts.get(num, 0) + 1
+    if not counts:
+        return 0
+    return max(counts.items(), key=lambda kv: (kv[1], kv[0]))[0]
+
+
+def _is_valid_emblem(api_name: str, name_vi: str, name_en: str) -> bool:
+    if not api_name or not name_vi:
+        return False
     low = api_name.lower()
     if "emblem" not in low:
         return False
-    if low.endswith("augment") or "randomemblem" in low or "marketoffering" in low or "debug" in low:
+    skip_tokens = ("augment", "randomemblem", "marketoffering", "debug", "radiant", "support", "elusive")
+    if any(tok in low for tok in skip_tokens):
         return False
-    name = _clean_name(item.get("name"))
-    return bool(name)
-
-
-def _is_clean_craftable_or_artifact(api_name: str, item: dict[str, Any]) -> bool:
-    low = api_name.lower()
-    if any(skip in low for skip in ("debug", "blank", "marketoffering", "encounter", "radiant", "support", "augment", "emblem")):
+    if name_vi.startswith("TFT_") or name_vi.startswith("DA_"):
         return False
-    name = _clean_name(item.get("name"))
-    if not name or name.startswith("tft_") or name == "MissingNo":
+    # Phải có tên thực sự của Ấn (tránh placeholder rỗng)
+    if not name_vi.lower().startswith("ấn") and "emblem" not in name_en.lower():
         return False
-    comp = item.get("composition") or []
-    is_artifact = "artifact" in low or "ornn" in low
-    return len(comp) == 2 or is_artifact
+    return True
 
 
-def build_compact_data(
-    vi_data: dict[str, Any],
-    en_data: dict[str, Any],
-    patch: str,
-) -> tuple[dict[str, Any], list[tuple[str, str, str, str]]]:
-    """Trả về (static_json, icon_jobs) với icon_jobs = [(category, api_name, name_vi, icon_url)]."""
-    vi_set, en_set = select_active_set(vi_data, en_data)
-    set_number = int(vi_set.get("number", 0))
-    set_mutator = str(vi_set.get("mutator", ""))
-
-    vi_items = _index_items(vi_data)
-    en_items = _index_items(en_data)
-    set_item_ids = {str(x) for x in vi_set.get("items", []) if isinstance(x, str)}
-
-    en_traits_by_id = {str(t.get("apiName")): t for t in en_set.get("traits", []) if t.get("apiName")}
-    en_champs_by_id = {str(c.get("apiName")): c for c in en_set.get("champions", []) if c.get("apiName")}
-
-    icon_jobs: list[tuple[str, str, str, str]] = []
-
-    # 1. Traits
-    traits_out = []
-    seen_traits: set[str] = set()
-    for t in vi_set.get("traits", []):
-        tid = str(t.get("apiName", ""))
-        vi_name = _clean_name(t.get("name"))
-        if not tid or not vi_name or tid in seen_traits:
-            continue
-        seen_traits.add(tid)
-        en_name = _clean_name(en_traits_by_id.get(tid, {}).get("name")) or vi_name
-        traits_out.append({"id": tid, "vi": vi_name, "en": en_name})
-    traits_out.sort(key=lambda x: x["id"])
-
-    # 2. Playable Champions (use tileIcon for crisp flat 2D square portrait matching TFT Mobile damage panel)
-    champs_out = []
-    seen_champs: set[str] = set()
-    for c in vi_set.get("champions", []):
-        cid = str(c.get("apiName", ""))
-        vi_name = _clean_name(c.get("name"))
-        cost = int(c.get("cost") or 0)
-        traits = [str(tr) for tr in (c.get("traits") or []) if tr]
-        if not cid or not vi_name or not traits or cost < 1 or cost > 9 or cid in seen_champs:
-            continue
-        seen_champs.add(cid)
-        en_c = en_champs_by_id.get(cid, {})
-        en_name = _clean_name(en_c.get("name")) or vi_name
-        champs_out.append({
-            "id": cid,
-            "vi": vi_name,
-            "en": en_name,
-            "cost": cost,
-            "traits": traits,
-        })
-        tile_url = icon_url_from_tex(c.get("tileIcon")) or icon_url_from_tex(c.get("squareIcon"))
-        if tile_url:
-            icon_jobs.append(("champions", cid, vi_name, tile_url))
-    champs_out.sort(key=lambda x: (x["cost"], x["id"]))
-
-    # 3. Core Components
-    comp_ids = _select_components(vi_items, set_item_ids)
-    components_out = []
-    for iid in comp_ids:
-        it = vi_items.get(iid)
-        if not it:
-            continue
-        vi_name = _clean_name(it.get("name"))
-        en_name = _clean_name(en_items.get(iid, {}).get("name")) or vi_name
-        if not vi_name:
-            continue
-        components_out.append({"id": iid, "vi": vi_name, "en": en_name})
-        u = icon_url_from_tex(it.get("icon"))
-        if u:
-            icon_jobs.append(("components", iid, vi_name, u))
-
-    # 4. Emblems (deduplicated by name)
-    emblems_out = []
-    seen_emblem_names: set[str] = set()
-    for iid in sorted(set_item_ids):
-        it = vi_items.get(iid)
-        if not it or not _is_clean_emblem(iid, it):
-            continue
-        vi_name = _clean_name(it.get("name"))
-        if vi_name in seen_emblem_names:
-            continue
-        seen_emblem_names.add(vi_name)
-        en_name = _clean_name(en_items.get(iid, {}).get("name")) or vi_name
-        emblems_out.append({
-            "id": iid,
-            "vi": vi_name,
-            "en": en_name,
-            "comp": [str(x) for x in (it.get("composition") or [])],
-        })
-        u = icon_url_from_tex(it.get("icon"))
-        if u:
-            icon_jobs.append(("emblems", iid, vi_name, u))
-
-    # 5. Completed items & Artifacts
-    items_out = []
-    seen_items: set[str] = set()
-    for iid in sorted(set_item_ids):
-        if iid in seen_items or iid in comp_ids:
-            continue
-        it = vi_items.get(iid)
-        if not it or not _is_clean_craftable_or_artifact(iid, it):
-            continue
-        seen_items.add(iid)
-        vi_name = _clean_name(it.get("name"))
-        en_name = _clean_name(en_items.get(iid, {}).get("name")) or vi_name
-        low = iid.lower()
-        tag = "artifact" if ("artifact" in low or "ornn" in low) else "craft"
-        items_out.append({
-            "id": iid,
-            "vi": vi_name,
-            "en": en_name,
-            "comp": [str(x) for x in (it.get("composition") or [])],
-            "tag": tag,
-        })
-
-    # 6. Augments (resolved from setData.augments)
-    augments_out = []
-    seen_augs: set[str] = set()
-    for aid in vi_set.get("augments", []):
-        if not isinstance(aid, str) or aid in seen_augs:
-            continue
-        it = vi_items.get(aid)
-        if not it:
-            continue
-        vi_name = _clean_name(it.get("name"))
-        if not vi_name or vi_name.startswith("TFT_") or vi_name.startswith("DA_"):
-            continue
-        seen_augs.add(aid)
-        en_name = _clean_name(en_items.get(aid, {}).get("name")) or vi_name
-        augments_out.append({"id": aid, "vi": vi_name, "en": en_name})
-    augments_out.sort(key=lambda x: x["id"])
-
-    static_payload = {
-        "schemaVersion": 1,
-        "patch": patch,
-        "setNumber": set_number,
-        "setMutator": set_mutator,
-        "generatedAt": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
-        "champions": champs_out,
-        "traits": traits_out,
-        "components": components_out,
-        "emblems": emblems_out,
-        "items": items_out,
-        "augments": augments_out,
-    }
-    return static_payload, icon_jobs
-
-
-def _fetch_single_signature(job: tuple[str, str, str, str]) -> tuple[str, str, dict[str, Any]] | None:
-    category, api_name, name_vi, url = job
-    try:
-        raw = http_get_bytes(url, timeout=15, retries=2)
-        with Image.open(io.BytesIO(raw)) as img:
-            dhash, hist = compute_dhash_and_histogram(img)
-        return category, api_name, {"n": name_vi, "d": dhash, "h": hist}
-    except Exception as exc:
-        print(f"[WARN] Bỏ qua icon {category}/{api_name} ({url}): {exc}", file=sys.stderr)
-        return None
-
-
-def build_icon_signatures(
-    icon_jobs: list[tuple[str, str, str, str]],
-    patch: str,
-    set_number: int,
-    max_workers: int = 12,
+def build_from_ddragon(
+    version: str,
+    ch_vi: dict[str, Any],
+    ch_en: dict[str, Any],
+    it_vi: dict[str, Any],
+    it_en: dict[str, Any],
+    tr_vi: dict[str, Any],
+    tr_en: dict[str, Any],
 ) -> dict[str, Any]:
-    buckets: dict[str, dict[str, Any]] = {
-        "components": {},
-        "emblems": {},
-        "champions": {},
-    }
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
-        for result in pool.map(_fetch_single_signature, icon_jobs):
-            if result is None:
-                continue
-            category, api_name, entry = result
-            buckets.setdefault(category, {})[api_name] = entry
+    set_number = _extract_set_number_from_ids(list(ch_vi.keys()) + list(tr_vi.keys()))
+
+    # Tra cứu tên tộc/hệ để đối chiếu traitNameVi / traitNameEn cho từng Ấn (kể cả ID đặc biệt như TFT_Emblem_CHANGEME)
+    trait_by_norm_vi: dict[str, tuple[str, str]] = {}
+    trait_by_norm_en: dict[str, tuple[str, str]] = {}
+    for tid, tdata in tr_vi.items():
+        t_vi = _clean(tdata.get("name"))
+        t_en = _clean(tr_en.get(tid, {}).get("name")) or t_vi
+        if t_vi:
+            trait_by_norm_vi[t_vi.lower()] = (t_vi, t_en)
+        if t_en:
+            trait_by_norm_en[t_en.lower()] = (t_vi, t_en)
+
+    # Emblems (lọc bỏ trùng tên tiếng Việt, giữ ID của đúng mùa hiện tại nếu trùng)
+    emblems_by_trait: dict[str, dict[str, str]] = {}
+    for api_name in sorted(it_vi.keys()):
+        vi_obj = it_vi[api_name]
+        en_obj = it_en.get(api_name, {})
+        name_vi = _clean(vi_obj.get("name"))
+        name_en = _clean(en_obj.get("name")) or name_vi
+        if not _is_valid_emblem(api_name, name_vi, name_en):
+            continue
+
+        guess_vi, guess_en = _strip_emblem_prefix(name_vi, name_en)
+        matched = trait_by_norm_vi.get(guess_vi.lower()) or trait_by_norm_en.get(guess_en.lower())
+        trait_vi, trait_en = matched if matched else (guess_vi, guess_en)
+
+        # Kiểm tra Ấn thuộc mùa hiện tại (trùng tên tộc/hệ của mùa hoặc chứa số mùa)
+        in_current_traits = matched is not None
+        has_current_set_tag = str(set_number) in api_name
+        if not in_current_traits and not has_current_set_tag:
+            continue
+
+        key = trait_vi.lower()
+        existing = emblems_by_trait.get(key)
+        entry = {
+            "apiName": api_name,
+            "nameVi": name_vi,
+            "nameEn": name_en,
+            "traitNameVi": trait_vi,
+            "traitNameEn": trait_en,
+        }
+        if existing is None or (has_current_set_tag and str(set_number) not in existing["apiName"]):
+            emblems_by_trait[key] = entry
+
+    emblems_out = sorted(emblems_by_trait.values(), key=lambda x: x["traitNameVi"].lower())
+
+    # Tướng 2-7 vàng để người dùng tick nhanh các tướng mở khóa đặc biệt
+    champs_out: list[dict[str, Any]] = []
+    seen_champ_keys: set[str] = set()
+    for cid, cobj in sorted(ch_vi.items()):
+        name_vi = _clean(cobj.get("name"))
+        name_en = _clean(ch_en.get(cid, {}).get("name")) or name_vi
+        cost = int(cobj.get("cost") or cobj.get("tier") or 0)
+        if not name_vi or cost < 2 or cost > 7:
+            continue
+        if cid in seen_champ_keys:
+            continue
+        seen_champ_keys.add(cid)
+        raw_traits = cobj.get("traits") or []
+        traits_vi = [str(t).strip() for t in raw_traits if isinstance(t, str) and str(t).strip()]
+        champs_out.append({
+            "apiName": cid,
+            "nameVi": name_vi,
+            "nameEn": name_en,
+            "cost": cost,
+            "traitsVi": traits_vi,
+        })
+    # Phân biệt tên trùng (VD: Akali K/DA vs Akali True Damage) để dễ nhìn trên lưới chip
+    counts_by_name: dict[str, int] = {}
+    for ch in champs_out:
+        k = ch["nameVi"].lower()
+        counts_by_name[k] = counts_by_name.get(k, 0) + 1
+    for ch in champs_out:
+        if counts_by_name.get(ch["nameVi"].lower(), 0) > 1:
+            aid_low = ch["apiName"].lower()
+            if "kda" in aid_low:
+                tag = "K/DA"
+            elif "truedamage" in aid_low:
+                tag = "True Damage"
+            else:
+                tag = re.sub(r"(?:^DA_|^TFT\d*_|\d+$)", "", ch["apiName"], flags=re.IGNORECASE).strip("_")
+            if tag and tag.lower() not in ch["nameVi"].lower():
+                ch["nameVi"] = f"{ch['nameVi']} ({tag})"
+                ch["nameEn"] = f"{ch['nameEn']} ({tag})"
+
+    champs_out.sort(key=lambda x: (-x["cost"], x["nameVi"].lower()))
 
     return {
-        "schemaVersion": 1,
-        "patch": patch,
+        "patch": f"{set_number}.x (DD {version})",
         "setNumber": set_number,
-        "cropMargin": CENTER_CROP_MARGIN,
-        "histFormat": f"{HIST_HUE_BINS}h_{HIST_LUMA_BINS}v_u8",
-        "generatedAt": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
-        **buckets,
+        "setName": f"Mùa {set_number}",
+        "emblems": emblems_out,
+        "unlockableChampions": champs_out,
+        "updatedAt": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
     }
+
+
+def build_from_cdragon(vi_data: dict[str, Any], en_data: dict[str, Any], patch_hint: str) -> dict[str, Any]:
+    candidates: list[tuple[int, dict[str, Any]]] = []
+    for sd in vi_data.get("setData", []):
+        mut = str(sd.get("mutator", ""))
+        m = STANDARD_SET_MUTATOR_RE.match(mut)
+        if m and sd.get("champions"):
+            candidates.append((int(m.group(1)), sd))
+    if not candidates:
+        raise ValueError("Không tìm thấy setData chuẩn trong CommunityDragon")
+    candidates.sort(key=lambda kv: kv[0], reverse=True)
+    set_number, vi_set = candidates[0]
+    mutator = str(vi_set.get("mutator"))
+    en_set = next((sd for sd in en_data.get("setData", []) if str(sd.get("mutator")) == mutator), vi_set)
+
+    vi_items = {str(it["apiName"]): it for it in vi_data.get("items", []) if isinstance(it, dict) and it.get("apiName")}
+    en_items = {str(it["apiName"]): it for it in en_data.get("items", []) if isinstance(it, dict) and it.get("apiName")}
+    en_champs = {str(c["apiName"]): c for c in en_set.get("champions", []) if c.get("apiName")}
+
+    emblems_by_trait: dict[str, dict[str, str]] = {}
+    for iid in sorted({str(x) for x in vi_set.get("items", []) if isinstance(x, str)}):
+        vi_it = vi_items.get(iid)
+        if not vi_it:
+            continue
+        name_vi = _clean(vi_it.get("name"))
+        name_en = _clean(en_items.get(iid, {}).get("name")) or name_vi
+        if not _is_valid_emblem(iid, name_vi, name_en):
+            continue
+        trait_vi, trait_en = _strip_emblem_prefix(name_vi, name_en)
+        emblems_by_trait.setdefault(trait_vi.lower(), {
+            "apiName": iid,
+            "nameVi": name_vi,
+            "nameEn": name_en,
+            "traitNameVi": trait_vi,
+            "traitNameEn": trait_en,
+        })
+
+    champs_out = []
+    seen: set[str] = set()
+    for c in vi_set.get("champions", []):
+        cid = str(c.get("apiName", ""))
+        name_vi = _clean(c.get("name"))
+        cost = int(c.get("cost") or 0)
+        traits_vi = [str(t).strip() for t in (c.get("traits") or []) if str(t).strip()]
+        if not cid or not name_vi or cost < 2 or cost > 7 or not traits_vi or cid in seen:
+            continue
+        seen.add(cid)
+        name_en = _clean(en_champs.get(cid, {}).get("name")) or name_vi
+        champs_out.append({
+            "apiName": cid,
+            "nameVi": name_vi,
+            "nameEn": name_en,
+            "cost": cost,
+            "traitsVi": traits_vi,
+        })
+    champs_out.sort(key=lambda x: (-x["cost"], x["nameVi"].lower()))
+
+    return {
+        "patch": f"{set_number}.x (CD {patch_hint})",
+        "setNumber": set_number,
+        "setName": f"Mùa {set_number}",
+        "emblems": sorted(emblems_by_trait.values(), key=lambda x: x["traitNameVi"].lower()),
+        "unlockableChampions": champs_out,
+        "updatedAt": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+
+
+def validate_static_payload(payload: dict[str, Any]) -> None:
+    set_num = int(payload.get("setNumber") or 0)
+    emblems = payload.get("emblems") or []
+    champs = payload.get("unlockableChampions") or []
+    if set_num < MIN_SUPPORTED_SET:
+        raise ValueError(f"Sai mùa dữ liệu! setNumber={set_num} < {MIN_SUPPORTED_SET}")
+    if not isinstance(emblems, list) or len(emblems) < MIN_EXPECTED_EMBLEMS:
+        raise ValueError(f"Danh sách Ấn quá ít: {len(emblems)} < {MIN_EXPECTED_EMBLEMS}")
+    if not isinstance(champs, list) or len(champs) < 20:
+        raise ValueError(f"Danh sách tướng quá ít: {len(champs)}")
+    raw_len = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    if raw_len >= MAX_STATIC_BYTES:
+        raise ValueError(f"tft_static.min.json vượt 250 KB: {raw_len} bytes")
+
+
+def fetch_latest_payload() -> dict[str, Any]:
+    candidates: list[dict[str, Any]] = []
+
+    # 1. Riot Data Dragon TFT Unreal (nguồn chính có Set 19+)
+    try:
+        versions = http_get_json(DDRAGON_VERSIONS_URL, timeout=15)
+        if isinstance(versions, list) and versions:
+            latest_ver = str(versions[0])
+            base_vi = f"{DDRAGON_CDN_BASE}/{latest_ver}/data/vi_VN"
+            base_en = f"{DDRAGON_CDN_BASE}/{latest_ver}/data/en_US"
+            dd_payload = build_from_ddragon(
+                version=latest_ver,
+                ch_vi=http_get_json(f"{base_vi}/tft-champion.json")["data"],
+                ch_en=http_get_json(f"{base_en}/tft-champion.json")["data"],
+                it_vi=http_get_json(f"{base_vi}/tft-item.json")["data"],
+                it_en=http_get_json(f"{base_en}/tft-item.json")["data"],
+                tr_vi=http_get_json(f"{base_vi}/tft-trait.json")["data"],
+                tr_en=http_get_json(f"{base_en}/tft-trait.json")["data"],
+            )
+            candidates.append(dd_payload)
+            print(f"[INFO] DataDragon {latest_ver}: set={dd_payload['setNumber']} emblems={len(dd_payload['emblems'])} champs={len(dd_payload['unlockableChampions'])}")
+    except Exception as exc:
+        print(f"[WARN] Không lấy được DataDragon: {exc}", file=sys.stderr)
+
+    # 2. CommunityDragon (dự phòng/so sánh nếu CDragon cập nhật mùa mới hơn)
+    try:
+        meta = http_get_json(CDRAGON_META_URL, timeout=15)
+        patch_hint = str(meta.get("version", "latest")).split("+")[0]
+        vi_data = http_get_json(CDRAGON_VI_URL, timeout=45)
+        en_data = http_get_json(CDRAGON_EN_URL, timeout=45)
+        cd_payload = build_from_cdragon(vi_data, en_data, patch_hint=patch_hint)
+        candidates.append(cd_payload)
+        print(f"[INFO] CommunityDragon {patch_hint}: set={cd_payload['setNumber']} emblems={len(cd_payload['emblems'])} champs={len(cd_payload['unlockableChampions'])}")
+    except Exception as exc:
+        print(f"[WARN] Không lấy được CommunityDragon: {exc}", file=sys.stderr)
+
+    if not candidates:
+        raise RuntimeError("Không tải được dữ liệu TFT từ cả DataDragon lẫn CommunityDragon")
+
+    # Luôn chọn nguồn có setNumber lớn nhất (ưu tiên số Ấn nhiều hơn nếu bằng mùa)
+    candidates.sort(key=lambda p: (int(p["setNumber"]), len(p["emblems"])), reverse=True)
+    chosen = candidates[0]
+    validate_static_payload(chosen)
+    return chosen
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Rút gọn dữ liệu CommunityDragon TFT và tính chữ ký icon.")
-    parser.add_argument("--vi-file", type=Path, help="Đường dẫn file vi_vn.json cục bộ (bỏ qua tải mạng)")
-    parser.add_argument("--en-file", type=Path, help="Đường dẫn file en_us.json cục bộ (bỏ qua tải mạng)")
-    parser.add_argument("--patch", type=str, default=None, help="Ghi đè phiên bản patch")
-    parser.add_argument("--out-static", type=Path, default=Path("data/tft_static.min.json"))
-    parser.add_argument("--out-icons", type=Path, default=Path("data/icon_signatures.json"))
-    parser.add_argument("--skip-icons", action="store_true", help="Bỏ qua tải PNG tính chữ ký icon")
-    parser.add_argument("--max-workers", type=int, default=12)
+    parser = argparse.ArgumentParser(description="Đồng bộ data/tft_static.min.json cho TFT mùa mới nhất (Set 19+).")
+    parser.add_argument("--out", type=Path, default=Path("data/tft_static.min.json"))
+    parser.add_argument("--copy-asset", type=Path, default=None, help="Copy thêm 1 bản vào Android assets")
     args = parser.parse_args(argv)
 
-    patch = args.patch or fetch_patch_version()
-    if args.vi_file:
-        vi_data = json.loads(args.vi_file.read_text(encoding="utf-8"))
-    else:
-        vi_data = json.loads(http_get_bytes(VI_JSON_URL, timeout=60).decode("utf-8"))
-
-    if args.en_file:
-        en_data = json.loads(args.en_file.read_text(encoding="utf-8"))
-    else:
-        en_data = json.loads(http_get_bytes(EN_JSON_URL, timeout=60).decode("utf-8"))
-
-    static_payload, icon_jobs = build_compact_data(vi_data, en_data, patch=patch)
-    static_bytes = json.dumps(static_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    if len(static_bytes) >= MAX_STATIC_BYTES:
-        raise RuntimeError(
-            f"tft_static.min.json vượt giới hạn 500 KB: {len(static_bytes)} bytes"
-        )
-
-    args.out_static.parent.mkdir(parents=True, exist_ok=True)
-    args.out_static.write_bytes(static_bytes)
+    payload = fetch_latest_payload()
+    encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_bytes(encoded)
     print(
-        f"[OK] {args.out_static}: {len(static_bytes) / 1024:.1f} KB | "
-        f"patch={patch} set={static_payload['setMutator']} | "
-        f"champs={len(static_payload['champions'])} traits={len(static_payload['traits'])} "
-        f"comps={len(static_payload['components'])} emblems={len(static_payload['emblems'])} "
-        f"items={len(static_payload['items'])} augs={len(static_payload['augments'])}"
+        f"[OK] {args.out}: {len(encoded) / 1024:.1f} KB | "
+        f"{payload['setName']} | patch={payload['patch']} | "
+        f"emblems={len(payload['emblems'])} | champs={len(payload['unlockableChampions'])}"
     )
-
-    if not args.skip_icons:
-        sig_payload = build_icon_signatures(
-            icon_jobs=icon_jobs,
-            patch=patch,
-            set_number=static_payload["setNumber"],
-            max_workers=args.max_workers,
-        )
-        sig_bytes = json.dumps(sig_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        args.out_icons.parent.mkdir(parents=True, exist_ok=True)
-        args.out_icons.write_bytes(sig_bytes)
-        print(
-            f"[OK] {args.out_icons}: {len(sig_bytes) / 1024:.1f} KB | "
-            f"components={len(sig_payload['components'])} "
-            f"emblems={len(sig_payload['emblems'])} "
-            f"champions={len(sig_payload['champions'])}"
-        )
+    if args.copy_asset:
+        args.copy_asset.parent.mkdir(parents=True, exist_ok=True)
+        args.copy_asset.write_bytes(encoded)
+        print(f"[OK] Copied asset -> {args.copy_asset}")
     return 0
 
 

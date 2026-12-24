@@ -8,8 +8,9 @@
         <item name="android:navigationBarColor">#0F172A</item>
     </style>
 
-    <style name="CalibrationTheme" parent="AppTheme">
-        <item name="android:windowFullscreen">true</item>
-        <item name="android:windowBackground">#020617</item>
+    <style name="TransparentPromptTheme" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
     </style>
 </resources>

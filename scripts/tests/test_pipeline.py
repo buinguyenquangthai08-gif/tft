@@ -1,126 +1,75 @@
 import json
 import sys
-import tempfile
 import unittest
 from pathlib import Path
-
-from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import compact_cdragon as cc  # noqa: E402
-import update_meta as um  # noqa: E402
 
 
-class PipelineTests(unittest.TestCase):
-    def test_select_active_set_picks_highest_standard_mutator(self):
-        vi = {
-            "setData": [
-                {"number": 16, "mutator": "TFTSet16", "champions": [{"apiName": "C1"}]},
-                {"number": 18, "mutator": "TFTSet18_PAIRS", "champions": [{"apiName": "C2"}]},
-                {"number": 19, "mutator": "TFTSet19", "champions": [{"apiName": "C3"}]},
-                {"number": 18, "mutator": "TFTSet18", "champions": [{"apiName": "C4"}]},
-            ]
+class StaticPipelineTests(unittest.TestCase):
+    def test_validation_rejects_old_set_or_few_emblems(self):
+        with self.assertRaises(ValueError):
+            cc.validate_static_payload({
+                "setNumber": 18,
+                "emblems": [{"apiName": f"e{i}"} for i in range(20)],
+                "unlockableChampions": [{"apiName": f"c{i}"} for i in range(30)],
+            })
+        with self.assertRaises(ValueError):
+            cc.validate_static_payload({
+                "setNumber": 19,
+                "emblems": [{"apiName": f"e{i}"} for i in range(10)],
+                "unlockableChampions": [{"apiName": f"c{i}"} for i in range(30)],
+            })
+
+    def test_build_from_ddragon_handles_set19_and_changeme_emblem(self):
+        ch_vi = {
+            "DA_19_Ahri": {"name": "Ahri", "cost": 4},
+            "DA_Thresh19": {"name": "Thresh", "cost": 4},
+            "DA_LowCost19": {"name": "Dummy", "cost": 1},
         }
-        en = {
-            "setData": [
-                {"number": 19, "mutator": "TFTSet19", "champions": [{"apiName": "C3"}]},
-            ]
+        ch_en = {
+            "DA_19_Ahri": {"name": "Ahri", "cost": 4},
+            "DA_Thresh19": {"name": "Thresh", "cost": 4},
+            "DA_LowCost19": {"name": "Dummy", "cost": 1},
         }
-        vi_sel, en_sel = cc.select_active_set(vi, en)
-        self.assertEqual(vi_sel["mutator"], "TFTSet19")
-        self.assertEqual(en_sel["mutator"], "TFTSet19")
-
-    def test_icon_url_converts_tex_and_ignores_hash(self):
-        self.assertIsNone(cc.icon_url_from_tex("{f3b734c3102f71ed}"))
-        self.assertEqual(
-            cc.icon_url_from_tex("ASSETS/Characters/TFT18_Xayah/TFT18_Xayah_Square.TEX"),
-            "https://raw.communitydragon.org/latest/game/assets/characters/tft18_xayah/tft18_xayah_square.png",
-        )
-
-    def test_dhash_histogram_ignores_outer_border_12_percent(self):
-        def make_icon(border_color):
-            img = Image.new("RGBA", (100, 100), border_color)
-            draw = ImageDraw.Draw(img)
-            draw.rectangle((12, 12, 88, 88), fill=(30, 144, 255, 255))
-            draw.ellipse((28, 28, 72, 72), fill=(250, 204, 21, 255))
-            return img
-
-        h1, hist1 = cc.compute_dhash_and_histogram(make_icon((255, 0, 0, 255)))
-        h2, hist2 = cc.compute_dhash_and_histogram(make_icon((0, 255, 0, 255)))
-        self.assertEqual(len(h1), 16)
-        self.assertEqual(len(hist1), 16)
-        # Bỏ viền 12% khiến lõi ảnh bên trong giống hệt nhau
-        self.assertEqual(h1, h2)
-        self.assertEqual(hist1, hist2)
-
-    def test_compact_and_update_meta_end_to_end(self):
-        vi = {
-            "items": [
-                {"apiName": "DA_Component_BFSword", "name": "Kiếm B.F.", "icon": "assets/bf.tex", "composition": []},
-                {"apiName": "TFT_Item_InfinityEdge", "name": "Vô Cực Kiếm", "icon": "assets/ie.tex", "composition": ["DA_Component_BFSword", "DA_Component_SparringGloves"]},
-                {"apiName": "DA_18_EmblemElderwood", "name": "Ấn Thần Rừng", "icon": "assets/emb.tex", "composition": ["DA_Component_Spatula", "DA_Component_ChainVest"]},
-                {"apiName": "DA_18_AugmentTest", "name": "Lõi Thử Nghiệm", "icon": "assets/aug.tex", "composition": []},
-                {"apiName": "TFT_Item_Artifact_Test", "name": "Tạo Tác Test", "icon": "assets/art.tex", "composition": []},
-            ],
-            "setData": [
-                {
-                    "number": 18,
-                    "mutator": "TFTSet18",
-                    "traits": [{"apiName": "DA_18_Elderwood", "name": "Thần Rừng"}],
-                    "champions": [
-                        {
-                            "apiName": "DA_18_Xayah",
-                            "name": "Xayah",
-                            "cost": 4,
-                            "traits": ["DA_18_Elderwood"],
-                            "tileIcon": "assets/xayah_square.tex",
-                        }
-                    ],
-                    "augments": ["DA_18_AugmentTest"],
-                    "items": [
-                        "DA_Component_BFSword",
-                        "TFT_Item_InfinityEdge",
-                        "DA_18_EmblemElderwood",
-                        "TFT_Item_Artifact_Test",
-                    ],
-                }
-            ],
+        tr_vi = {
+            "DA_Arcanist19": {"name": "Pháp Sư"},
+            "DA_Prodigy19": {"name": "Phi Thường"},
         }
-        en = {
-            "items": [
-                {"apiName": "DA_Component_BFSword", "name": "B.F. Sword"},
-                {"apiName": "TFT_Item_InfinityEdge", "name": "Infinity Edge"},
-                {"apiName": "DA_18_EmblemElderwood", "name": "Elderwood Emblem"},
-                {"apiName": "DA_18_AugmentTest", "name": "Test Augment"},
-                {"apiName": "TFT_Item_Artifact_Test", "name": "Test Artifact"},
-            ],
-            "setData": [
-                {
-                    "number": 18,
-                    "mutator": "TFTSet18",
-                    "traits": [{"apiName": "DA_18_Elderwood", "name": "Elderwood"}],
-                    "champions": [
-                        {"apiName": "DA_18_Xayah", "name": "Xayah", "cost": 4, "traits": ["DA_18_Elderwood"]}
-                    ],
-                    "augments": ["DA_18_AugmentTest"],
-                    "items": [],
-                }
-            ],
+        tr_en = {
+            "DA_Arcanist19": {"name": "Arcanist"},
+            "DA_Prodigy19": {"name": "Prodigy"},
         }
-        static_data, jobs = cc.build_compact_data(vi, en, patch="16.24")
-        self.assertEqual(static_data["setNumber"], 18)
-        self.assertEqual(len(static_data["champions"]), 1)
-        self.assertEqual(len(static_data["augments"]), 1)
-        self.assertTrue(any(j[0] == "champions" and j[1] == "DA_18_Xayah" for j in jobs))
-        self.assertTrue(any(j[0] == "emblems" and j[1] == "DA_18_EmblemElderwood" for j in jobs))
+        it_vi = {
+            "DA_Arcanist19_Emblem": {"name": "Ấn Pháp Sư"},
+            "TFT_Emblem_CHANGEME": {"name": "Ấn Phi Thường"},
+            "TFT18_OldEmblem": {"name": "Ấn Cũ"},
+            "DA_19_ItemNotEmblem": {"name": "Vô Cực Kiếm"},
+        }
+        it_en = {
+            "DA_Arcanist19_Emblem": {"name": "Arcanist Emblem"},
+            "TFT_Emblem_CHANGEME": {"name": "Prodigy Emblem"},
+            "TFT18_OldEmblem": {"name": "Old Emblem"},
+            "DA_19_ItemNotEmblem": {"name": "Infinity Edge"},
+        }
+        out = cc.build_from_ddragon("16.24.1", ch_vi, ch_en, it_vi, it_en, tr_vi, tr_en)
+        self.assertEqual(out["setNumber"], 19)
+        names = {e["nameVi"] for e in out["emblems"]}
+        self.assertIn("Ấn Pháp Sư", names)
+        self.assertIn("Ấn Phi Thường", names)
+        self.assertNotIn("Ấn Cũ", names)
+        self.assertEqual(len(out["unlockableChampions"]), 2)
 
-        meta = um.SampleMetaProvider().build_meta(static_data)
-        um.validate_meta_stats(meta, schema_path=ROOT / "data" / "schema" / "meta_stats.schema.json")
-        self.assertIn("DA_18_AugmentTest", meta["augments"])
-        self.assertIn("TFT_Item_Artifact_Test", meta["artifacts"])
-        self.assertGreaterEqual(len(meta["comps"]), 1)
+    def test_generated_data_file_is_valid_set19_plus(self):
+        path = ROOT / "data" / "tft_static.min.json"
+        self.assertTrue(path.exists(), "data/tft_static.min.json phải tồn tại")
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        cc.validate_static_payload(payload)
+        self.assertGreaterEqual(payload["setNumber"], 19)
+        self.assertGreaterEqual(len(payload["emblems"]), 15)
 
 
 if __name__ == "__main__":

@@ -1,16 +1,16 @@
-name: Update TFT Data Pipeline
+name: Update TFT Static Data
 
 on:
   schedule:
-    # Chạy 2 lần/ngày (03:00 & 15:00 UTC) để bắt bản vá mới CommunityDragon
-    - cron: '0 3,15 * * *'
+    # Chạy hàng ngày lúc 03:00 UTC để bắt mùa/patch mới
+    - cron: '0 3 * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  update-data:
+  update-static-data:
     runs-on: ubuntu-latest
 
     steps:
@@ -22,28 +22,20 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install Python dependencies
-        run: python3 -m pip install --upgrade pip pillow jsonschema
+      - name: Fetch and compact latest TFT Set 19+ data
+        run: python3 scripts/compact_cdragon.py --out data/tft_static.min.json
 
-      - name: Run data pipeline unit tests
+      - name: Validate static data & run Python unit tests
         run: python3 -m unittest discover -s scripts/tests -v
 
-      - name: Compact CommunityDragon & compute icon signatures
-        run: python3 scripts/compact_cdragon.py
-
-      - name: Update meta_stats.json (supports optional RIOT_API_KEY secret)
-        env:
-          RIOT_API_KEY: ${{ secrets.RIOT_API_KEY }}
-        run: python3 scripts/update_meta.py --provider auto
-
-      - name: Commit updated data files if changed
+      - name: Commit updated tft_static.min.json if changed
         run: |
-          if git diff --quiet data/; then
-            echo "No data changes detected."
+          if git diff --quiet data/tft_static.min.json; then
+            echo "No static data changes detected."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/tft_static.min.json data/icon_signatures.json data/meta_stats.json
-          git commit -m "chore(data): update TFT static, icon signatures, and meta [skip ci]"
+          git add data/tft_static.min.json
+          git commit -m "chore(data): update TFT static emblems & unlockables [skip ci]"
           git push

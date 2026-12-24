@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">TFT Companion</string>
-    <string name="notification_channel_name">Chụp màn hình TFT thụ động</string>
-    <string name="notification_channel_desc">Thông báo chạy nền cho dịch vụ MediaProjection của TFT Companion</string>
+    <string name="notification_channel_name">TFT Companion AI Coach</string>
+    <string name="notification_channel_desc">Thông báo chạy nền cho bong bóng nổi và chụp màn hình 1 chạm thụ động</string>
     <string name="overlay_permission_needed">Cần cấp quyền hiển thị trên ứng dụng khác trước khi bật bong bóng nổi.</string>
-    <string name="notification_permission_needed">Vui lòng cho phép thông báo để dịch vụ chạy nền hiển thị ổn định trên Android 13+.</string>
-    <string name="calibration_saved">Đã lưu cấu hình ROI chuẩn hóa (0.0..1.0)</string>
+    <string name="notification_permission_needed">Nên cho phép thông báo để dịch vụ chạy nền ổn định trên Android 13+.</string>
 </resources>

@@ -11,8 +11,8 @@ android {
         applicationId = "com.tftcompanion.overlay"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0-mobile-data"
+        versionCode = 3
+        versionName = "1.0.0-ai-coach"
 
         testInstrumentationRunner = "android.test.runner.AndroidJUnitRunner"
     }

@@ -1,18 +1,17 @@
-# TFT Companion (Android Overlay)
+# TFT Companion — 1-Tap AI Vision & Emblem Coach
 
-Ứng dụng Android hỗ trợ **TFT Mobile (landscape)** siêu nhẹ RAM (**mục tiêu < 80 MB chạy nền**), hoạt động **100% thụ động an toàn** (chụp màn hình `MediaProjection` + cửa sổ nổi xuyên chạm `SYSTEM_ALERT_WINDOW`).
+Ứng dụng Android hỗ trợ **TFT Mobile** siêu nhẹ (**mục tiêu RAM PSS < 60 MB**), **100% thụ động**, kết hợp **Bộ Tick Ấn & Tướng Mở Khóa Siêu Nhanh** ngay trên lớp phủ trong game với bộ não chiến thuật **TFT Challenger Engine (Live Patch)** chạy qua **Gemini API + Google Search Grounding**.
 
-> Đọc đầy đủ các ràng buộc kỹ thuật bắt buộc trong [AGENTS.md](AGENTS.md).
+> Xem đầy đủ các ràng buộc kỹ thuật bắt buộc trong [AGENTS.md](AGENTS.md).
 
-## Trạng thái hiện tại: Fix GĐ 1 (TFT Mobile) + Hoàn thành GĐ 2 (Data Pipeline)
-- [x] **Mặc định ẨN 100% khung nét đứt ROI** khi chạy overlay trong game (chỉ bật nếu gạt công tắc Debug thủ công trong `MainActivity`).
-- [x] **Bố cục chuẩn TFT Mobile (landscape)**: `Vòng` (thanh giữa trên cùng, tách riêng), `Vàng` (góc dưới phải), `Cấp/XP` (góc dưới trái), `Kho đồ` (cột dọc sát mép trái, hỗ trợ 2 cột), `Tộc/Hệ` (cột dọc bên trái), `Bảng ST` (bảng sát thương bên phải chứa icon 2D + số sao), `Shop (5 ô)` ở **dải ngang trên/giữa màn hình** khi mở Shop, `Lõi (dự phòng)`.
-- [x] **`OverlayCanvasView` VIP ready** (vẫn gắn bắt buộc `FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE`): hỗ trợ vẽ thẻ Gợi Ý Tier Lõi (`S+/S/A/B/C`, `AVP`, `Top 4%`, gợi ý ngắn) đè trên `boundingBox` OCR và viền sáng `"MUA"` trên Shop; tự ẩn ngay khi đóng màn hình.
-- [x] **Data Pipeline (GĐ 2)**:
-  - `scripts/compact_cdragon.py`: tự lấy mùa chuẩn cao nhất trong `setData` (`TFTSet18`, patch `16.24`), xuất `data/tft_static.min.json` (**~81 KB** < 500 KB) và `data/icon_signatures.json` (**~11 KB**, chữ ký `64-bit dHash + 16-bin Color Histogram`, center-crop bỏ viền 12% cho Mảnh đồ, Ấn & Icon 2D Tướng từ `tileIcon`).
-  - `data/schema/meta_stats.schema.json` + `scripts/update_meta.py` (dạng module hỗ trợ `RIOT_API_KEY` qua GitHub Secrets, fallback dữ liệu mẫu hợp schema `data/meta_stats.json`).
-  - `CDragonRepository` (kiểm tra `ETag` + fallback streaming `android.util.JsonReader`) & `MetaRepository`.
-  - `.github/workflows/update-data.yml` (có `[skip ci]`) & nâng cấp toàn bộ actions lên bản Node 24.
+## Tính năng chính (`v1.0.0-ai-coach`)
+- **Dữ liệu sống Mùa 19+ (`tft_static.min.json`, ~9.5 KB)**: nhúng sẵn `app/src/main/assets/tft_static.min.json` (đủ **20 Ấn Mùa 19** + **79 tướng 2–5g** lấy từ Riot Data Dragon TFT Unreal `16.24.1`, so sánh tự động với CommunityDragon để luôn lấy mùa cao nhất).
+- **MainActivity siêu tối giản (4 thẻ)**: cấu hình Gemini API Key (ẩn/hiện/dán), chọn model (`gemini-2.5-flash` / `gemini-2.5-pro` / tự nhập), bật/tắt Google Search Grounding, Test API, đồng bộ Ấn, và nút **Bắt đầu Bong Bóng Nổi** (mở được ngay cả khi chưa cấp quyền chụp màn hình).
+- **Bong Bóng Nổi (`46dp`)**:
+  - **Chạm 1 lần**: mở/thu gọn **CoachPanelView 2 Tab**.
+  - **Nhấn giữ `0.4s`**: **Quét Màn Hình Tức Thì (1-Tap Quick Scan)** — tự ẩn tạm overlay ~120ms, chụp 1 khung hình (`<= 1280px`, JPEG `q=80`), gửi kèm Ấn & Tướng đã tick lên AI và tự bung Tab 2 khi có kết quả.
+- **Tab 1 (`Chọn Ấn & Quét`)**: đổi nhanh **`Ấn Người Đá / Hình Nhân`** vs **`Ấn Rời`**, tìm không dấu tiếng Việt, chạm `x1 -> x2 -> bỏ`, lưới tick tướng khóa đã mở (`Strict Unlock Whitelist`), chip vòng đấu/tình thế, ghi chú 1 dòng, và 2 nút **`⚡ Chốt Bài Từ Ấn`** / **`📸 Quét Màn Hình + Ấn`**.
+- **Tab 2 (`Chiến Thuật Top 1`)**: parser Markdown thuần `SpannableStringBuilder` (tiêu đề vàng kim, badge màu `S+/S/A/B/C`, `CẤM`, `NÉ`, `Top 1`, `Cấp 8/9`), nhớ tối đa **6 lượt text** trong cùng 1 ván (`MatchSessionMemory`, không lưu JPEG cũ), và thanh hỏi tiếp / quét lại (xử lý động `FLAG_NOT_FOCUSABLE` cho bàn phím).
 
 ## Tải APK cài thử
 1. Vào tab **Actions** → chọn run **Build Android APK** xanh mới nhất.
