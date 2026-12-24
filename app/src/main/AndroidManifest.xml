@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- INTERNET chỉ dùng khi người dùng bấm Đồng bộ JSON bản vá ở MainActivity -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -27,21 +27,13 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".ui.ProjectionPromptActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:launchMode="singleInstance"
-            android:noHistory="true"
-            android:theme="@style/TransparentPromptTheme" />
-
         <service
-            android:name=".capture.CaptureService"
+            android:name=".service.OverlayService"
             android:exported="false"
-            android:foregroundServiceType="specialUse|mediaProjection">
+            android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Passive TFT Mobile floating emblem and AI coach overlay" />
+                android:value="Offline passive TFT Mobile floating board builder and strategy overlay" />
         </service>
 
     </application>

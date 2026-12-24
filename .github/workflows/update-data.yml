@@ -1,4 +1,4 @@
-name: Update TFT Static Data
+name: Update TFT Static & Meta Brain Data
 
 on:
   schedule:
@@ -23,19 +23,22 @@ jobs:
           python-version: '3.12'
 
       - name: Fetch and compact latest TFT Set 19+ data
-        run: python3 scripts/compact_cdragon.py --out data/tft_static.min.json
+        run: python3 scripts/compact_cdragon.py --out data/tft_static.min.json --copy-asset app/src/main/assets/tft_static.min.json
 
-      - name: Validate static data & run Python unit tests
+      - name: Rebuild and validate meta brain against latest static data
+        run: python3 scripts/build_meta_brain.py --static data/tft_static.min.json --out data/tft_meta_brain.json --copy-asset app/src/main/assets/tft_meta_brain.json
+
+      - name: Validate static & meta brain schemas (Python unit tests)
         run: python3 -m unittest discover -s scripts/tests -v
 
-      - name: Commit updated tft_static.min.json if changed
+      - name: Commit updated data files if changed
         run: |
-          if git diff --quiet data/tft_static.min.json; then
-            echo "No static data changes detected."
+          if git diff --quiet data/tft_static.min.json data/tft_meta_brain.json app/src/main/assets/tft_static.min.json app/src/main/assets/tft_meta_brain.json; then
+            echo "No TFT data changes detected."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/tft_static.min.json
-          git commit -m "chore(data): update TFT static emblems & unlockables [skip ci]"
+          git add data/tft_static.min.json data/tft_meta_brain.json app/src/main/assets/tft_static.min.json app/src/main/assets/tft_meta_brain.json
+          git commit -m "chore(data): update TFT static & meta brain [skip ci]"
           git push

@@ -1,24 +1,18 @@
-# TFT Companion — 1-Tap AI Vision & Emblem Coach
+# TFT Companion (v2.0 — 100% Offline Challenger Engine)
 
-Ứng dụng Android hỗ trợ **TFT Mobile** siêu nhẹ (**mục tiêu RAM PSS < 60 MB**), **100% thụ động**, kết hợp **Bộ Tick Ấn & Tướng Mở Khóa Siêu Nhanh** ngay trên lớp phủ trong game với bộ não chiến thuật **TFT Challenger Engine (Live Patch)** chạy qua **Gemini API + Google Search Grounding**.
+Ứng dụng Android hỗ trợ **Đấu Trường Chân Lý (TFT Mobile)** hoạt động **100% ngoại tuyến** (**Zero-API • Zero-Screen-Capture • RAM PSS < 40 MB**). Chỉ cần **1 quyền duy nhất `SYSTEM_ALERT_WINDOW`** để hiển thị bong bóng nổi kéo thả và bảng chiến thuật 3 tab ngay trong trận.
 
-> Xem đầy đủ các ràng buộc kỹ thuật bắt buộc trong [AGENTS.md](AGENTS.md).
+## Tính năng chính
+- **Bong bóng nổi 1 chạm (`BubbleView`):** ~46dp, kéo thả mượt & tự hít mép trái/phải. Chạm 1 lần để mở/thu gọn bảng chiến thuật (không chụp màn hình, không nhấn giữ quét).
+- **Tab 1 — Tick Thế Trận (`BuilderTab`):** 5 khối thu gọn nhanh (Stage/Cấp/Máu, Ấn Đá vs Ấn Rời, Lõi đang có, Whitelist tướng mở khóa & Tướng đang có kèm sao, Trang bị đang có) + **thanh gợi ý Top 1 tức thì `< 20ms`** dính đáy.
+- **Tab 2 — Chốt Bài Top 1 (`ResultTab`):** Xếp hạng Top 3 Max-EV kèm **Kiểm Toán 6 Lớp** (Strict Unlock Whitelist, Bàn Đích Sạch vs Tướng Đệm, Slot Check tính cả `Baron Nashor = 2 slot` & Vương Miện `+1`, `DynamicEmblemSwapper` 0 Ấn chết + chỉ định tướng cầm Ấn Rời, tính lại Hệ Thường/Hệ Độc Nhất, và cảnh báo **CẤM / NÉ** chống trùng chỉ số).
+- **Tab 3 — So Sánh 3 Lõi & Bách Khoa Mở Khóa (`WikiTab`):** Chấm điểm bối cảnh 3 lõi đang hiện trong game (`S+/S/A/B/C`) + tra cứu cách mở khóa 32 tướng Mùa 19 đồng bộ trực tiếp sang Tab 1.
+- **Dữ liệu Set 19 (Patch 19.2b+):** Nhúng sẵn **38 đội hình meta**, **94 tướng**, **50 tộc/hệ**, **20 Ấn**, **122 trang bị** và **346 lõi nâng cấp** trong `app/src/main/assets/` + nút đồng bộ ETag thủ công từ GitHub.
 
-## Tính năng chính (`v1.1.0-dynamic-models`)
-- **Dữ liệu sống Mùa 19+ (`tft_static.min.json`, ~9.5 KB)**: nhúng sẵn `app/src/main/assets/tft_static.min.json` (đủ **20 Ấn Mùa 19** + **79 tướng 2–5g** lấy từ Riot Data Dragon TFT Unreal `16.24.1`, so sánh tự động với CommunityDragon để luôn lấy mùa cao nhất).
-- **MainActivity siêu tối giản (4 thẻ)**: cấu hình Gemini API Key (ẩn/hiện/dán), **Tải danh sách Model từ API** (lọc `generateContent`, ưu tiên `gemini-helium` / `4.x` / `3.x` / `pro` / `flash` + cache cục bộ + dropdown + ô nhập tay `Model ID tùy chỉnh` + nút chọn nhanh **Helium**), cụm chọn **Mức suy luận (`Low` / `Medium` / `High`)** kèm `maxOutputTokens = 4096` và tự fallback khi model không hỗ trợ `thinkingConfig`, bật/tắt Google Search Grounding, Test API, đồng bộ Ấn, và nút **Bắt đầu Bong Bóng Nổi** (mở được ngay cả khi chưa cấp quyền chụp màn hình).
-- **Bong Bóng Nổi (`46dp`)**:
-  - **Chạm 1 lần**: mở/thu gọn **CoachPanelView 2 Tab**.
-  - **Nhấn giữ `0.4s`**: **Quét Màn Hình Tức Thì (1-Tap Quick Scan)** — tự ẩn tạm overlay ~120ms, chụp 1 khung hình (`<= 1280px`, JPEG `q=80`), gửi kèm Ấn & Tướng đã tick lên AI và tự bung Tab 2 khi có kết quả.
-- **Tab 1 (`Chọn Ấn & Quét`)**: đổi nhanh **`Ấn Người Đá / Hình Nhân`** vs **`Ấn Rời`**, tìm không dấu tiếng Việt, chạm `x1 -> x2 -> bỏ`, lưới tick tướng khóa đã mở (`Strict Unlock Whitelist`), chip vòng đấu/tình thế, ghi chú 1 dòng, và 2 nút **`⚡ Chốt Bài Từ Ấn`** / **`📸 Quét Màn Hình + Ấn`**.
-- **Tab 2 (`Chiến Thuật Top 1`)**: parser Markdown thuần `SpannableStringBuilder` (tiêu đề vàng kim, badge màu `S+/S/A/B/C`, `CẤM`, `NÉ`, `Top 1`, `Cấp 8/9`), nhớ tối đa **6 lượt text** trong cùng 1 ván (`MatchSessionMemory`, không lưu JPEG cũ), và thanh hỏi tiếp / quét lại (xử lý động `FLAG_NOT_FOCUSABLE` cho bàn phím).
-
-## Tải APK cài thử
-1. Vào tab **Actions** → chọn run **Build Android APK** xanh mới nhất.
-2. Mục **Artifacts** → tải **`app-debug.apk`**.
-
-## Kiểm thử & Build cục bộ
+## Build & Kiểm thử
 ```bash
 python3 -m unittest discover -s scripts/tests -v
 ./gradlew testDebugUnitTest assembleDebug
 ```
+
+Tải file APK cài thử mới nhất từ tab **Actions → Build Android APK** (`app-debug.apk`).
