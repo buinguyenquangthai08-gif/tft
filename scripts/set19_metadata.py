@@ -439,3 +439,42 @@ COMPONENT_RECIPES: dict[str, list[str]] = {
 
 PATCH_LABEL = "19.2b"
 SET_NAME_FALLBACK = "Prismatic Tour"
+
+# apiName -> (paramType, paramCount, paramHeroId)
+AUGMENT_PARAM_META: dict[str, tuple[str, int, str]] = {
+    "DA_WorththeWait": ("PICK_CHAMPION_1COST", 1, ""),
+    "DA_BuildABud": ("PICK_CHAMPION_1COST", 1, ""),
+    "DA_WorththeWaitII": ("PICK_CHAMPION_2COST", 1, ""),
+    "DA_StarOfTheShow": ("PICK_CHAMPION_AND_EMBLEM", 1, ""),
+    "DA_FrontlineFoundation": ("PICK_CHAMPION_AND_EMBLEM", 1, ""),
+    "DA_TraitLadder": ("TRAIT_LADDER", 1, ""),
+    "DA_TheTraitTree": ("PICK_EMBLEMS", 3, ""),
+    "DA_TheTraitTreePlus": ("PICK_EMBLEMS", 3, ""),
+    "DA_SpreadingRoots": ("PICK_EMBLEMS", 2, ""),
+    "DA_SpreadingRootsPlus": ("PICK_EMBLEMS", 2, ""),
+    "DA_WeStickTogether": ("PICK_EMBLEMS", 1, ""),
+    "DA_Olaf19_HeroAugment": ("HERO_AUGMENT", 1, "DA_Olaf19"),
+    "DA_Sett19_HeroAugment": ("HERO_AUGMENT", 1, "DA_Sett19"),
+    "DA_Elise19_HeroAugment": ("HERO_AUGMENT", 1, "DA_Elise19"),
+    "DA_Kennen19_HeroAugment": ("HERO_AUGMENT", 1, "DA_Kennen19"),
+    "DA_Lillia19_HeroAugment": ("HERO_AUGMENT", 1, "DA_Lillia19"),
+    "DA_Annie19_HeroAugment": ("HERO_AUGMENT", 1, "DA_Annie19"),
+    "DA_Renekton19_HeroAugment": ("HERO_AUGMENT", 1, "DA_Renekton19"),
+    "DA_19_HeartsteelPrismaticTour": ("PRISMATIC_TOUR_QUEST", 1, ""),
+    "DA_19_HeartsteelPrismaticTourPlus": ("PRISMATIC_TOUR_QUEST", 1, ""),
+    "DA_19_IonicSparkPrismaticTour": ("PRISMATIC_TOUR_QUEST", 1, ""),
+    "DA_19_IonicSparkPrismaticTourPlus": ("PRISMATIC_TOUR_QUEST", 1, ""),
+    "DA_19_KDAPrismaticTour": ("PRISMATIC_TOUR_QUEST", 1, ""),
+    "DA_19_KDAPrismaticTourPlus": ("PRISMATIC_TOUR_QUEST", 1, ""),
+    "DA_19_PentakillPrismaticTour": ("PRISMATIC_TOUR_QUEST", 1, ""),
+    "DA_19_PentakillPrismaticTourPlus": ("PRISMATIC_TOUR_QUEST", 1, ""),
+    "DA_19_TrueDamagePrismaticTour": ("PRISMATIC_TOUR_QUEST", 1, ""),
+    "DA_AllThatShimmers": ("PICK_ARTIFACT", 1, ""),
+    "DA_AllThatShimmers+": ("PICK_ARTIFACT", 1, ""),
+    "DA_ForgedInStrength": ("PICK_ARTIFACT", 1, ""),
+    "DA_PortableForge": ("PICK_ARTIFACT", 1, ""),
+    "DA_LivingForge": ("PICK_ARTIFACT", 1, ""),
+    "DA_LatentForge": ("PICK_ARTIFACT", 1, ""),
+    "DA_DuoQueue": ("PICK_5COST_PAIR", 2, ""),
+    "DA_GildedSteel": ("PICK_5COST_PAIR", 2, ""),
+}

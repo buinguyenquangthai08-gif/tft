@@ -11,8 +11,12 @@ android {
         applicationId = "com.tftcompanion.overlay"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "3.0.0-pro-offline-suite"
+        versionCode = 7
+        versionName = "4.0.0-rust-core"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
 
         testInstrumentationRunner = "android.test.runner.AndroidJUnitRunner"
     }

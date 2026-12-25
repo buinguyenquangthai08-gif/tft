@@ -139,7 +139,10 @@ data class AugmentInfo(
     val nameEn: String,
     val tier: AugmentTier,
     val descShort: String,
-    val tags: List<String>
+    val tags: List<String>,
+    val paramType: String = "NONE",
+    val paramCount: Int = 0,
+    val paramHeroId: String = ""
 )
 
 data class StaticDataset(
@@ -316,6 +319,15 @@ object UnlockMutexRules {
             (champId == AKALI_TD && AKALI_KDA in unlocked)
 }
 
+data class AugmentParamState(
+    val paramChampId: String = "",
+    val paramChamp2Id: String = "",
+    val paramEmblems: List<String> = emptyList(),
+    val paramArtifactId: String = "",
+    val traitLadderBranch: TraitLadderBranch? = null,
+    val traitLadderRung: Int = 0
+)
+
 data class MatchInputState(
     val stage: String = "2-1",
     val level: Int = 4,
@@ -329,6 +341,7 @@ data class MatchInputState(
     val sonaExtraTraitId: String? = null,
     val emblems: List<SelectedEmblem> = emptyList(),
     val augmentIds: List<String> = emptyList(), // up to 4 owned augments
+    val augmentParams: Map<String, AugmentParamState> = emptyMap(),
     val unlockedChampIds: Set<String> = emptySet(),
     val ownedChamps: Map<String, Int> = emptyMap(), // apiName -> stars (1..3), UNLIMITED
     val itemCounts: Map<String, Int> = emptyMap()   // apiName -> count (1..9), UNLIMITED
@@ -337,6 +350,58 @@ data class MatchInputState(
     val hasNo3Star: Boolean get() = "DA_DuplicatorDeal" in augmentIds
     val activePrismaticTourId: String?
         get() = augmentIds.firstOrNull { it.contains("PrismaticTour") }
+
+    fun toRustStateJson(compareAugmentIds: List<String> = emptyList()): String {
+        fun q(s: String): String = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        val sb = StringBuilder(512)
+        sb.append('{')
+        sb.append("\"stage\":").append(q(stage))
+        sb.append(",\"level\":").append(level)
+        sb.append(",\"hpStatus\":").append(q(hpStatus.name))
+        sb.append(",\"streak\":").append(q(streak.name))
+        sb.append(",\"goldBucket\":").append(q(goldBucket.name))
+        sb.append(",\"extraSlot\":").append(extraSlot)
+        sb.append(",\"econRich\":").append(econRich)
+        sb.append(",\"encounterId\":").append(q(encounterId))
+        sb.append(",\"traitLadderBranch\":").append(q(traitLadderBranch?.name.orEmpty()))
+        sb.append(",\"sonaExtraTraitId\":").append(q(sonaExtraTraitId.orEmpty()))
+        sb.append(",\"emblems\":[")
+        emblems.forEachIndexed { i, e ->
+            if (i > 0) sb.append(',')
+            sb.append("{\"traitId\":").append(q(e.traitId))
+                .append(",\"kind\":").append(q(e.kind.name))
+                .append(",\"count\":").append(e.count).append('}')
+        }
+        sb.append("],\"augmentSelections\":[")
+        augmentIds.forEachIndexed { i, aid ->
+            if (i > 0) sb.append(',')
+            val p = augmentParams[aid] ?: AugmentParamState()
+            sb.append("{\"apiName\":").append(q(aid))
+                .append(",\"paramChampId\":").append(q(p.paramChampId))
+                .append(",\"paramChamp2Id\":").append(q(p.paramChamp2Id))
+                .append(",\"paramEmblems\":[")
+                .append(p.paramEmblems.joinToString(",") { q(it) })
+                .append("],\"paramArtifactId\":").append(q(p.paramArtifactId))
+                .append(",\"traitLadderBranch\":").append(q(p.traitLadderBranch?.name ?: traitLadderBranch?.name.orEmpty()))
+                .append(",\"traitLadderRung\":").append(p.traitLadderRung).append('}')
+        }
+        sb.append("],\"unlockedChampIds\":[").append(unlockedChampIds.joinToString(",") { q(it) }).append(']')
+        sb.append(",\"ownedChamps\":{")
+        var first = true
+        ownedChamps.forEach { (k, v) ->
+            if (!first) sb.append(','); first = false
+            sb.append(q(k)).append(':').append(v)
+        }
+        sb.append("},\"itemCounts\":{")
+        first = true
+        itemCounts.forEach { (k, v) ->
+            if (!first) sb.append(','); first = false
+            sb.append(q(k)).append(':').append(v)
+        }
+        sb.append("},\"compareAugmentIds\":[").append(compareAugmentIds.joinToString(",") { q(it) }).append(']')
+        sb.append(",\"limit\":3}")
+        return sb.toString()
+    }
 
     /** Helper to add +1 emblem with zero cap */
     fun addEmblem(traitId: String, kind: EmblemKind): MatchInputState {
@@ -451,7 +516,10 @@ object TftJsonParser {
                 nameEn = MiniJson.asString(m["nameEn"]),
                 tier = AugmentTier.fromRaw(MiniJson.asString(m["tier"], "GOLD")),
                 descShort = MiniJson.asString(m["descShort"]),
-                tags = MiniJson.asList(m["tags"]).map { MiniJson.asString(it) }
+                tags = MiniJson.asList(m["tags"]).map { MiniJson.asString(it) },
+                paramType = MiniJson.asString(m["paramType"], "NONE").ifBlank { "NONE" },
+                paramCount = MiniJson.asInt(m["paramCount"], 0),
+                paramHeroId = MiniJson.asString(m["paramHeroId"])
             )
         }
         return StaticDataset(

@@ -151,11 +151,16 @@ class MainActivity : Activity() {
 
     private fun refreshStatus() {
         val bundle = TftDataRepository.loadSync(this)
+        com.tftcompanion.overlay.nativecore.NativeTftCore.ensureInitialized(
+            TftDataRepository.rawStaticJson,
+            TftDataRepository.rawMetaJson
+        )
         val sd = bundle.staticData
         val mb = bundle.metaBrain
         val pssMb = readPssMb()
+        val eng = com.tftcompanion.overlay.nativecore.NativeTftCore.engineLabel
         statusLine.text =
-            "Mùa ${sd.setNumber} • Patch ${sd.patch} • ${mb.comps.size} Bài Meta • ${sd.emblems.size} Ấn • ${sd.augments.size} Lõi • RAM PSS: $pssMb MB"
+            "Mùa ${sd.setNumber} • Patch ${sd.patch} • ${mb.comps.size} Bài • ${sd.emblems.size} Ấn • ${sd.augments.size} Lõi • $eng • RAM PSS: $pssMb MB"
 
         val hasOverlay = Settings.canDrawOverlays(this)
         if (hasOverlay) {

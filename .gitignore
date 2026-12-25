@@ -16,3 +16,5 @@
 __pycache__/
 *.pyc
 .venv/
+rust_core/target/
+app/src/main/jniLibs/

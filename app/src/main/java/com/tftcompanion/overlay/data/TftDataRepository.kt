@@ -28,6 +28,12 @@ object TftDataRepository {
 
     @Volatile
     private var cachedBundle: TftBundle? = null
+    @Volatile
+    var rawStaticJson: String = ""
+        private set
+    @Volatile
+    var rawMetaJson: String = ""
+        private set
 
     fun loadSync(context: Context): TftBundle {
         cachedBundle?.let { return it }
@@ -35,15 +41,21 @@ object TftDataRepository {
         val staticRaw = readLocalOrAsset(appCtx, STATIC_FILE)
         val brainRaw = readLocalOrAsset(appCtx, BRAIN_FILE)
         val bundle = try {
+            rawStaticJson = staticRaw
+            rawMetaJson = brainRaw
             TftBundle(
                 staticData = TftJsonParser.parseStatic(staticRaw),
                 metaBrain = TftJsonParser.parseMetaBrain(brainRaw)
             )
         } catch (_: Throwable) {
             // Fallback tuyệt đối về assets nếu file cache hỏng
+            val aStatic = readAsset(appCtx, STATIC_FILE)
+            val aBrain = readAsset(appCtx, BRAIN_FILE)
+            rawStaticJson = aStatic
+            rawMetaJson = aBrain
             TftBundle(
-                staticData = TftJsonParser.parseStatic(readAsset(appCtx, STATIC_FILE)),
-                metaBrain = TftJsonParser.parseMetaBrain(readAsset(appCtx, BRAIN_FILE))
+                staticData = TftJsonParser.parseStatic(aStatic),
+                metaBrain = TftJsonParser.parseMetaBrain(aBrain)
             )
         }
         cachedBundle = bundle

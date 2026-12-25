@@ -19,8 +19,9 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import meta_tables_19_2b as mt19  # noqa: E402
+import hero_and_reroll_comps as hrc19  # noqa: E402
 
-MIN_EXPECTED_COMPS = 28
+MIN_EXPECTED_COMPS = 30
 
 
 def u(api_name: str, role: str, priority: int, swappable: bool = False) -> dict[str, Any]:
@@ -2238,7 +2239,7 @@ def main() -> int:
         "patch": static_data["patch"],
         "setNumber": static_data["setNumber"],
         "updatedAt": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "comps": build_comps(),
+        "comps": build_comps() + hrc19.build_hero_and_reroll_comps(),
         "unlockGuide": build_unlock_guide(),
         "augmentRatings": build_augment_ratings(),
         "unitAntiOverlapRules": build_unit_anti_overlap_rules(),

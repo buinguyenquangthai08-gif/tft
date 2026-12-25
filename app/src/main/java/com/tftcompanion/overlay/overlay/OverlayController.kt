@@ -18,7 +18,10 @@ class OverlayController(private val context: Context) {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
 
-    private val session by lazy { SessionController(TftDataRepository.loadSync(context)) }
+    private val session by lazy {
+        val bundle = TftDataRepository.loadSync(context)
+        SessionController(bundle, TftDataRepository.rawStaticJson, TftDataRepository.rawMetaJson)
+    }
 
     private var bubbleView: BubbleView? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
@@ -203,5 +206,6 @@ class OverlayController(private val context: Context) {
         miniHudParams = null
         panelParams = null
         bubbleParams = null
+        session.shutdown()
     }
 }

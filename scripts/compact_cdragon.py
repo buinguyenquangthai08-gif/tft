@@ -373,6 +373,7 @@ def build_from_ddragon(
         desc_vi = _clean(au_vi[api_name].get("description"))
         tier = _infer_augment_tier(api_name, name_en)
         tags = _infer_augment_tags(api_name, name_en, desc_vi, traits_by_id)
+        p_type, p_count, p_hero = s19.AUGMENT_PARAM_META.get(api_name, ("NONE", 0, ""))
         augments.append({
             "apiName": api_name,
             "nameVi": name_vi,
@@ -380,6 +381,9 @@ def build_from_ddragon(
             "tier": tier,
             "descShort": desc_vi,
             "tags": tags,
+            "paramType": p_type,
+            "paramCount": p_count,
+            "paramHeroId": p_hero,
         })
     augments.sort(key=lambda a: (a["tier"], a["nameVi"].lower()))
 

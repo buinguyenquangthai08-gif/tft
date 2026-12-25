@@ -49,18 +49,33 @@ class StaticAndMetaBrainPipelineTests(unittest.TestCase):
         asset = ROOT / "app" / "src" / "main" / "assets" / "tft_static.min.json"
         self.assertEqual(asset.read_text(encoding="utf-8"), path.read_text(encoding="utf-8"))
 
+        # Verify parameterized augment coverage
+        by_id = {a["apiName"]: a for a in payload["augments"]}
+        self.assertEqual(by_id["DA_WorththeWait"]["paramType"], "PICK_CHAMPION_1COST")
+        self.assertEqual(by_id["DA_WorththeWaitII"]["paramType"], "PICK_CHAMPION_2COST")
+        self.assertEqual(by_id["DA_TraitLadder"]["paramType"], "TRAIT_LADDER")
+        self.assertEqual(by_id["DA_TheTraitTree"]["paramType"], "PICK_EMBLEMS")
+        self.assertEqual(by_id["DA_Olaf19_HeroAugment"]["paramType"], "HERO_AUGMENT")
+        self.assertEqual(by_id["DA_Olaf19_HeroAugment"]["paramHeroId"], "DA_Olaf19")
+        hero_augs = [a for a in payload["augments"] if a.get("paramType") == "HERO_AUGMENT"]
+        self.assertEqual(len(hero_augs), 7)
+
     def test_generated_meta_brain_v3_tables_and_ids(self):
         static_data = json.loads((ROOT / "data" / "tft_static.min.json").read_text(encoding="utf-8"))
         brain_path = ROOT / "data" / "tft_meta_brain.json"
         brain = json.loads(brain_path.read_text(encoding="utf-8"))
         bmb.validate_meta_brain(brain, static_data)
         self.assertEqual(brain["schemaVersion"], 3)
-        self.assertGreaterEqual(len(brain["comps"]), 28)
+        self.assertGreaterEqual(len(brain["comps"]), 45)
         self.assertEqual(len(brain["unlockGuide"]), 32)
         self.assertEqual(len(brain["openEncounters"]), 8)
         self.assertEqual(len(brain["prismaticTourQuests"]), 5)
         self.assertEqual(len(brain["traitLadderTable"]), 13)
         self.assertEqual(len(brain["cashoutTables"]), 6)
+        comp_ids = {c["id"] for c in brain["comps"]}
+        self.assertIn("hero_olaf_axe_crescendo", comp_ids)
+        self.assertIn("reroll_katarina_classical_slayer", comp_ids)
+        self.assertIn("reroll_qiyana_td_renegade", comp_ids)
 
         odds = brain["rollOddsTable"]["oddsByLevel"]
         for lv in range(1, 12):

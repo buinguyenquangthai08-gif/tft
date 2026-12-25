@@ -1,0 +1,16 @@
+[package]
+name = "tft_core"
+version = "4.0.0"
+edition = "2021"
+description = "Zero-dependency pure-Rust deterministic TFT Challenger engine (bitmask + Beam Search)"
+
+[lib]
+name = "tft_core"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

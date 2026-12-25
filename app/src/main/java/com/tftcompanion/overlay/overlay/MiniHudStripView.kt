@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -11,8 +12,8 @@ import android.widget.TextView
 import com.tftcompanion.overlay.engine.SessionController
 
 /**
- * Tính năng VIP: Thanh ghim Interactive Comp Tracker siêu mỏng ở sát mép trên màn hình.
- * Không che bàn cờ hay cửa hàng. Chạm chip tướng 0 -> 1★ (xanh) -> 2★ (vàng), đồng bộ 2 chiều với Tab 2!
+ * Thanh ghim Interactive Comp Tracker (Zero-Rebuild: tái sử dụng pool TextView tại chỗ!).
+ * Chạm chip tướng 0 -> 1★ (xanh) -> 2★ (vàng), đồng bộ 2 chiều với Tab 2.
  */
 @SuppressLint("ViewConstructor")
 class MiniHudStripView(
@@ -29,6 +30,8 @@ class MiniHudStripView(
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
     }
+    private val chipPool = ArrayList<TextView>(12)
+    private val chipChampIds = ArrayList<String>(12)
 
     init {
         orientation = LinearLayout.VERTICAL
@@ -68,43 +71,55 @@ class MiniHudStripView(
         refresh()
     }
 
+    private fun ensurePoolSize(needed: Int) {
+        while (chipPool.size < needed) {
+            val slotIdx = chipPool.size
+            chipChampIds.add("")
+            val tv = UiStyle.chip(context, "", false, UiStyle.BG_CHIP, UiStyle.STROKE_SUBTLE, 9.5f, 6, 2) {
+                val cid = chipChampIds.getOrNull(slotIdx).orEmpty()
+                if (cid.isNotEmpty()) {
+                    session.cycleMiniHudChamp(cid)
+                    refresh()
+                    onStateSynced()
+                }
+            }
+            chipPool.add(tv)
+            chipsRow.addView(tv, UiStyle.lpWrap(endDp = 4, ctx = context))
+        }
+    }
+
     fun refresh() {
         val comp = session.pinnedComp() ?: return
         titleTv.text = "📌 ${comp.spec.nameVi} (${comp.spec.playstyle.labelVi})"
-        chipsRow.removeAllViews()
+        val board = comp.audit.finalBoard
+        ensurePoolSize(board.size)
 
-        comp.audit.finalBoard.forEach { u ->
-            val stars = session.state.ownedChamps[u.champion.apiName] ?: 0
-            val bg = when {
-                stars >= 2 -> UiStyle.BG_GOLD_SOFT
-                stars == 1 -> UiStyle.BG_GREEN_SOFT
-                else -> UiStyle.BG_CHIP
+        chipPool.forEachIndexed { idx, tv ->
+            if (idx < board.size) {
+                val u = board[idx]
+                chipChampIds[idx] = u.champion.apiName
+                val stars = session.state.ownedChamps[u.champion.apiName] ?: 0
+                val bg = when {
+                    stars >= 2 -> UiStyle.BG_GOLD_SOFT
+                    stars == 1 -> UiStyle.BG_GREEN_SOFT
+                    else -> UiStyle.BG_CHIP
+                }
+                val stroke = when {
+                    stars >= 2 -> UiStyle.GOLD
+                    stars == 1 -> UiStyle.GREEN
+                    else -> UiStyle.STROKE_SUBTLE
+                }
+                tv.visibility = View.VISIBLE
+                tv.text = if (stars > 0) "${u.champion.nameVi} ${"★".repeat(stars)}" else u.champion.nameVi
+                tv.setTextColor(when {
+                    stars >= 2 -> UiStyle.GOLD
+                    stars == 1 -> UiStyle.GREEN
+                    else -> UiStyle.TEXT_SECONDARY
+                })
+                tv.background = UiStyle.box(bg, UiStyle.dp(context, 8), stroke, UiStyle.dp(context, if (stars > 0) 1.4f else 1f))
+            } else {
+                tv.visibility = View.GONE
             }
-            val stroke = when {
-                stars >= 2 -> UiStyle.GOLD
-                stars == 1 -> UiStyle.GREEN
-                else -> UiStyle.STROKE_SUBTLE
-            }
-            val starStr = if (stars > 0) " " + "★".repeat(stars) else ""
-            val tv: TextView = UiStyle.chip(
-                context,
-                u.champion.nameVi + starStr,
-                selected = stars > 0,
-                activeBg = bg,
-                activeStroke = stroke,
-                sp = 9.5f,
-                hPadDp = 6,
-                vPadDp = 2
-            ) {
-                session.cycleMiniHudChamp(u.champion.apiName)
-                refresh()
-                onStateSynced()
-            }
-            if (stars >= 2) tv.setTextColor(UiStyle.GOLD)
-            else if (stars == 1) tv.setTextColor(UiStyle.GREEN)
-            else tv.setTextColor(UiStyle.TEXT_SECONDARY)
-
-            chipsRow.addView(tv, UiStyle.lpWrap(endDp = 4, ctx = context))
         }
 
         val craft = comp.audit.craftPlan.craftNow.firstOrNull()
